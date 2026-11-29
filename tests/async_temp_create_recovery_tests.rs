@@ -2,6 +2,8 @@
 //    Copyright (c) 2026 Haixing Hu.
 //
 //    SPDX-License-Identifier: Apache-2.0
+//
+//    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 //! Recoverable asynchronous temporary-resource creation contracts.
 
@@ -87,9 +89,7 @@ impl AsyncTempResourceSpi for Session {
         })
     }
 
-    fn keep<'a>(
-        self: Pin<&'a mut Self>,
-    ) -> SpiFuture<'a, Result<PersistOutcome, SpiPersistFailure>> {
+    fn keep<'a>(self: Pin<&'a mut Self>) -> SpiFuture<'a, Result<PersistOutcome, SpiPersistFailure>> {
         Box::pin(async { unreachable!("rejected session cannot be kept") })
     }
 
@@ -149,16 +149,11 @@ impl Provider {
             CreateResponse::InvalidIdentity => FileSystemId::new("other-provider").expect("id"),
             _ => FileSystemId::new("async-create-recovery").expect("id"),
         };
-        OpenedFileInfo::new(id, Path::parse("/tmp/resource").expect("path"))
-            .with_metadata(FileMetadata::new(kind))
+        OpenedFileInfo::new(id, Path::parse("/tmp/resource").expect("path")).with_metadata(FileMetadata::new(kind))
     }
 
     fn failure() -> FsError {
-        FsError::new(
-            FsErrorKind::Io,
-            FsOperation::CreateTemp,
-            "injected create failure",
-        )
+        FsError::new(FsErrorKind::Io, FsOperation::CreateTemp, "injected create failure")
     }
 
     fn open_file<'a>(
@@ -166,21 +161,15 @@ impl Provider {
         _: CreateTempFileRequest,
     ) -> SpiFuture<'a, Result<OpenedAsyncTempFile, AsyncTempCreateFailure>> {
         match self.response {
-            CreateResponse::RecoverableFailure => Box::pin(async move {
-                Err(AsyncTempCreateFailure::new(
-                    Self::failure(),
-                    Some(self.session()),
-                ))
-            }),
+            CreateResponse::RecoverableFailure => {
+                Box::pin(async move { Err(AsyncTempCreateFailure::new(Self::failure(), Some(self.session()))) })
+            }
             CreateResponse::FailureWithoutSession => {
                 Box::pin(async { Err(AsyncTempCreateFailure::new(Self::failure(), None)) })
             }
-            CreateResponse::InvalidIdentity => Box::pin(async move {
-                Ok(OpenedAsyncTempFile::new(
-                    self.info(FileKind::File),
-                    self.session(),
-                ))
-            }),
+            CreateResponse::InvalidIdentity => {
+                Box::pin(async move { Ok(OpenedAsyncTempFile::new(self.info(FileKind::File), self.session())) })
+            }
             CreateResponse::Pending => {
                 let drops = Arc::clone(&self.pending_drops);
                 Box::pin(async move {
@@ -196,12 +185,9 @@ impl Provider {
         _: CreateTempDirectoryRequest,
     ) -> SpiFuture<'a, Result<OpenedAsyncTempDirectory, AsyncTempCreateFailure>> {
         match self.response {
-            CreateResponse::RecoverableFailure => Box::pin(async move {
-                Err(AsyncTempCreateFailure::new(
-                    Self::failure(),
-                    Some(self.session()),
-                ))
-            }),
+            CreateResponse::RecoverableFailure => {
+                Box::pin(async move { Err(AsyncTempCreateFailure::new(Self::failure(), Some(self.session()))) })
+            }
             CreateResponse::FailureWithoutSession => {
                 Box::pin(async { Err(AsyncTempCreateFailure::new(Self::failure(), None)) })
             }
@@ -231,10 +217,7 @@ impl AsyncFileSystemSpi for Provider {
         Box::pin(async { unreachable!("stat is outside this contract") })
     }
 
-    fn create_temp_file<'a>(
-        &'a self,
-        _request: CreateTempFileRequest,
-    ) -> SpiFuture<'a, FsResult<OpenedAsyncTempFile>> {
+    fn create_temp_file<'a>(&'a self, _request: CreateTempFileRequest) -> SpiFuture<'a, FsResult<OpenedAsyncTempFile>> {
         Box::pin(async move { Err(Self::failure()) })
     }
 
@@ -305,24 +288,14 @@ fn test_async_provider_open_failure_retains_file_and_directory_recovery() {
         assert_eq!(OpenFailureStage::ProviderOpen, failure.stage());
         assert_eq!(FsErrorKind::Io, failure.error().kind());
         assert_eq!(Some("async-create-recovery"), failure.error().provider());
-        assert_eq!(
-            Some(&Path::parse("/requested").expect("path")),
-            failure.error().path()
-        );
-        let mut recovery = failure
-            .take_recovery()
-            .expect("provider returned cleanup session");
+        assert_eq!(Some(&Path::parse("/requested").expect("path")), failure.error().path());
+        let mut recovery = failure.take_recovery().expect("provider returned cleanup session");
         assert_eq!(RecoveryCleanupState::Pending, recovery.cleanup_state());
         assert_eq!(
             FsErrorKind::Io,
-            ready(recovery.cleanup_async())
-                .expect_err("first cleanup fails")
-                .kind()
+            ready(recovery.cleanup_async()).expect_err("first cleanup fails").kind()
         );
-        assert_eq!(
-            RecoveryCleanupState::Indeterminate,
-            recovery.cleanup_state()
-        );
+        assert_eq!(RecoveryCleanupState::Indeterminate, recovery.cleanup_state());
         ready(recovery.cleanup_async()).expect("cleanup can be retried");
         assert_eq!(RecoveryCleanupState::Completed, recovery.cleanup_state());
         assert_eq!(2, cleanup_calls.load(Ordering::SeqCst));
@@ -363,13 +336,8 @@ fn test_async_provider_open_validation_still_retains_cleanup_session() {
                 .expect("invalid file identity is rejected")
         };
         assert_eq!(OpenFailureStage::OutcomeValidation, failure.stage());
-        assert_eq!(
-            FsErrorKind::ProviderContractViolation,
-            failure.error().kind()
-        );
-        let recovery = failure
-            .recovery_mut()
-            .expect("validation retains the opened session");
+        assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
+        let recovery = failure.recovery_mut().expect("validation retains the opened session");
         assert_eq!(
             FsErrorKind::Io,
             ready(recovery.cleanup_async())

@@ -2,12 +2,13 @@
 //    Copyright (c) 2026 Haixing Hu.
 //
 //    SPDX-License-Identifier: Apache-2.0
+//
+//    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 //! Recoverable failure returned by temporary-resource creation.
 
-use crate::error::FsError;
-
 use super::TempResourceSpi;
+use crate::error::FsError;
 
 /// Creation error that can retain cleanup authority for a partially created
 /// temporary resource.
@@ -29,7 +30,9 @@ use super::TempResourceSpi;
 /// ```
 #[must_use = "retain cleanup authority when temporary creation may have changed state"]
 pub struct TempCreateFailure {
+    /// The provider error that explains why temporary-resource creation failed.
     error: FsError,
+    /// Provider-owned authority for cleaning up a partially created resource.
     session: Option<Box<dyn TempResourceSpi>>,
 }
 
@@ -56,6 +59,10 @@ impl TempCreateFailure {
 }
 
 impl std::fmt::Debug for TempCreateFailure {
+    /// Formats the error and whether cleanup authority is retained.
+    ///
+    /// # Parameters
+    /// - `formatter`: The output buffer for the formatted failure.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("TempCreateFailure")

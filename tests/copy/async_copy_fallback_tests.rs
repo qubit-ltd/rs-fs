@@ -927,7 +927,10 @@ fn test_async_copy_accepts_confirmed_full_skip_for_required_atomicity() {
     let (file_system, _) = async_recording_file_system(AsyncRecordingConfig {
         completed_copy: Some(AchievedAtomicity::NonAtomic),
         copy_unchanged: true,
-        native_copy_stats: Some(CopyStats { skipped: 1, ..CopyStats::default() }),
+        native_copy_stats: Some(CopyStats {
+            skipped: 1,
+            ..CopyStats::default()
+        }),
         ..AsyncRecordingConfig::default()
     });
     let mut operation = file_system

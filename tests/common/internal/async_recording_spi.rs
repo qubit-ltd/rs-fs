@@ -589,8 +589,7 @@ impl AsyncFileSystemSpi for AsyncRecordingSpi {
             let stats = self.config.native_copy_stats.unwrap_or_default();
             let unchanged = self.config.copy_unchanged;
             return Box::pin(async move {
-                let outcome = CopyOutcome::new(stats, CopyMethod::Native, atomicity)
-                    .with_unchanged(unchanged);
+                let outcome = CopyOutcome::new(stats, CopyMethod::Native, atomicity).with_unchanged(unchanged);
                 Ok(CopyAttempt::Completed(outcome))
             });
         }

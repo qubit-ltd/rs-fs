@@ -259,7 +259,8 @@ pub trait FileSystemSpi: Send + Sync {
         &self,
         request: CreateTempFileRequest,
     ) -> Result<OpenedTempFile, TempCreateFailure> {
-        self.create_temp_file(request).map_err(|error| TempCreateFailure::new(error, None))
+        self.create_temp_file(request)
+            .map_err(|error| TempCreateFailure::new(error, None))
     }
     /// Creates a temporary directory.
     ///
@@ -294,7 +295,8 @@ pub trait FileSystemSpi: Send + Sync {
         &self,
         request: CreateTempDirectoryRequest,
     ) -> Result<OpenedTempDirectory, TempCreateFailure> {
-        self.create_temp_directory(request).map_err(|error| TempCreateFailure::new(error, None))
+        self.create_temp_directory(request)
+            .map_err(|error| TempCreateFailure::new(error, None))
     }
 }
 

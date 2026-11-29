@@ -563,7 +563,10 @@ impl FileSystemSpi for RecordingSpi {
             ))),
             CopyResponse::CompletedFileSkippedUnchanged => Ok(CopyAttempt::Completed(
                 CopyOutcome::new(
-                    CopyStats { skipped: 1, ..CopyStats::default() },
+                    CopyStats {
+                        skipped: 1,
+                        ..CopyStats::default()
+                    },
                     CopyMethod::Native,
                     AchievedAtomicity::NonAtomic,
                 )

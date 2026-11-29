@@ -628,11 +628,7 @@ impl FileSystem {
                     self.core.enrich(error, parent.as_ref(), FsOperation::CreateTemp),
                     OpenFailureStage::ProviderOpen,
                     session.map(|session| {
-                        RejectedTempResource::new(
-                            session,
-                            self.properties().info().provider_id(),
-                            parent.clone(),
-                        )
+                        RejectedTempResource::new(session, self.properties().info().provider_id(), parent.clone())
                     }),
                 )
             })?;
@@ -697,11 +693,7 @@ impl FileSystem {
                     self.core.enrich(error, parent.as_ref(), FsOperation::CreateTemp),
                     OpenFailureStage::ProviderOpen,
                     session.map(|session| {
-                        RejectedTempResource::new(
-                            session,
-                            self.properties().info().provider_id(),
-                            parent.clone(),
-                        )
+                        RejectedTempResource::new(session, self.properties().info().provider_id(), parent.clone())
                     }),
                 )
             })?;

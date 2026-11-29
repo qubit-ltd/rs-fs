@@ -2,12 +2,13 @@
 //    Copyright (c) 2026 Haixing Hu.
 //
 //    SPDX-License-Identifier: Apache-2.0
+//
+//    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 //! Recoverable failure returned by asynchronous temporary-resource creation.
 
-use crate::error::FsError;
-
 use super::AsyncTempResourceSpi;
+use crate::error::FsError;
 
 /// Asynchronous creation error that can retain cleanup authority for a
 /// partially created temporary resource.
@@ -29,7 +30,9 @@ use super::AsyncTempResourceSpi;
 /// ```
 #[must_use = "retain cleanup authority when asynchronous temporary creation may have changed state"]
 pub struct AsyncTempCreateFailure {
+    /// The provider error that explains why asynchronous creation failed.
     error: FsError,
+    /// Provider-owned authority for cleaning up a partially created resource.
     session: Option<Box<dyn AsyncTempResourceSpi>>,
 }
 
@@ -56,6 +59,10 @@ impl AsyncTempCreateFailure {
 }
 
 impl std::fmt::Debug for AsyncTempCreateFailure {
+    /// Formats the error and whether cleanup authority is retained.
+    ///
+    /// # Parameters
+    /// - `formatter`: The output buffer for the formatted failure.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("AsyncTempCreateFailure")

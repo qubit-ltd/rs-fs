@@ -915,11 +915,7 @@ impl AsyncFileSystem {
                     self.core.enrich(error, parent.as_ref(), FsOperation::CreateTemp),
                     OpenFailureStage::ProviderOpen,
                     session.map(|session| {
-                        RejectedAsyncTempResource::new(
-                            session,
-                            self.properties().info().provider_id(),
-                            parent.clone(),
-                        )
+                        RejectedAsyncTempResource::new(session, self.properties().info().provider_id(), parent.clone())
                     }),
                 )
             })?;
@@ -992,11 +988,7 @@ impl AsyncFileSystem {
                     self.core.enrich(error, parent.as_ref(), FsOperation::CreateTemp),
                     OpenFailureStage::ProviderOpen,
                     session.map(|session| {
-                        RejectedAsyncTempResource::new(
-                            session,
-                            self.properties().info().provider_id(),
-                            parent.clone(),
-                        )
+                        RejectedAsyncTempResource::new(session, self.properties().info().provider_id(), parent.clone())
                     }),
                 )
             })?;

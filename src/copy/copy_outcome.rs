@@ -188,7 +188,8 @@ impl CopyOutcome {
         self.used_fallback
     }
 
-    /// Returns whether the provider confirms that the destination was unchanged.
+    /// Returns whether the provider confirms that the destination was
+    /// unchanged.
     ///
     /// # Returns
     /// `true` when the provider confirms that no destination state changed.
@@ -201,7 +202,8 @@ impl CopyOutcome {
     /// Records that the provider confirms no destination state changed.
     ///
     /// # Parameters
-    /// - `unchanged`: Whether the provider confirms the destination is unchanged.
+    /// - `unchanged`: Whether the provider confirms the destination is
+    ///   unchanged.
     ///
     /// # Returns
     /// This outcome with the provider's unchanged fact recorded.
@@ -327,9 +329,7 @@ impl CopyOutcome {
         {
             return Some("provider reported non-atomic success for an atomic-required copy");
         }
-        if !confirmed_skip
-            && options.durability() == crate::metadata::DurabilityRequirement::Required
-            && !self.durable
+        if !confirmed_skip && options.durability() == crate::metadata::DurabilityRequirement::Required && !self.durable
         {
             return Some("provider reported non-durable success for a durability-required copy");
         }
@@ -610,7 +610,10 @@ mod tests {
     #[test]
     fn test_confirmed_full_skip_satisfies_copy_publication_guarantees() {
         let skipped = CopyOutcome::new(
-            CopyStats { skipped: 1, ..CopyStats::default() },
+            CopyStats {
+                skipped: 1,
+                ..CopyStats::default()
+            },
             CopyMethod::Native,
             AchievedAtomicity::NonAtomic,
         )
@@ -629,14 +632,18 @@ mod tests {
             .with_conflict(crate::copy::CopyConflictPolicy::Skip)
             .with_atomicity(AtomicityRequirement::Required)
             .with_durability(crate::metadata::DurabilityRequirement::Required);
-        assert!(options
-            .validate_against(crate::metadata::FileSystemCapabilities::new())
-            .is_ok());
+        assert!(
+            options
+                .validate_against(crate::metadata::FileSystemCapabilities::new())
+                .is_ok()
+        );
 
         let copying = CopyOptions::file().with_atomicity(AtomicityRequirement::Required);
-        assert!(copying
-            .validate_against(crate::metadata::FileSystemCapabilities::new())
-            .is_err());
+        assert!(
+            copying
+                .validate_against(crate::metadata::FileSystemCapabilities::new())
+                .is_err()
+        );
     }
 
     #[test]
@@ -645,14 +652,20 @@ mod tests {
             .with_conflict(crate::copy::CopyConflictPolicy::Skip)
             .with_atomicity(AtomicityRequirement::Required);
         let legacy_skipped = CopyOutcome::new(
-            CopyStats { skipped: 3, ..CopyStats::default() },
+            CopyStats {
+                skipped: 3,
+                ..CopyStats::default()
+            },
             CopyMethod::Native,
             AchievedAtomicity::NonAtomic,
         );
         assert!(legacy_skipped.contract_violation(&options).is_some());
 
         let skipped = CopyOutcome::new(
-            CopyStats { skipped: 3, ..CopyStats::default() },
+            CopyStats {
+                skipped: 3,
+                ..CopyStats::default()
+            },
             CopyMethod::Native,
             AchievedAtomicity::NonAtomic,
         )
@@ -661,16 +674,17 @@ mod tests {
         assert!(skipped.contract_violation(&options).is_none());
 
         let mixed = CopyOutcome::new(
-            CopyStats { files: 1, skipped: 1, ..CopyStats::default() },
+            CopyStats {
+                files: 1,
+                skipped: 1,
+                ..CopyStats::default()
+            },
             CopyMethod::Native,
             AchievedAtomicity::NonAtomic,
         )
         .with_unchanged(true);
         assert!(mixed.contract_violation(&options).is_some());
-        assert_eq!(
-            CopyFailureState::Indeterminate,
-            mixed.violation_failure_state(&options)
-        );
+        assert_eq!(CopyFailureState::Indeterminate, mixed.violation_failure_state(&options));
     }
 
     #[test]

@@ -245,8 +245,7 @@ impl FileSystemSpi for ResidualProvider {
                 None,
             ))
         } else {
-            FileSystemSpi::create_temp_file(self, request)
-                .map_err(|error| TempCreateFailure::new(error, None))
+            FileSystemSpi::create_temp_file(self, request).map_err(|error| TempCreateFailure::new(error, None))
         }
     }
 
@@ -272,8 +271,7 @@ impl FileSystemSpi for ResidualProvider {
                 None,
             ))
         } else {
-            FileSystemSpi::create_temp_directory(self, request)
-                .map_err(|error| TempCreateFailure::new(error, None))
+            FileSystemSpi::create_temp_directory(self, request).map_err(|error| TempCreateFailure::new(error, None))
         }
     }
 }
