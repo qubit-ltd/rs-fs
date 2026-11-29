@@ -13,7 +13,7 @@ async = []
 
 [dependencies]
 qubit-fs = { version = "^0.4", features = ["async"] , path = "../../../" }
-qubit-operation = "^0.3.1"
+qubit-operation = { version = "^0.3.1", path = "../../../../rs-operation" }
 
 qubit-fs-local = { version = "^0.12", path = "../../../../rs-fs-local" }
 
@@ -23,3 +23,4 @@ tempfile = "3"
 
 [patch.crates-io]
 qubit-local-files = { path = "../../../../rs-local-files" }
+qubit-operation = { path = "../../../../rs-operation" }

@@ -63,8 +63,9 @@ using the snippet as an integration example.
 
 The fixture uses sibling `rs-fs-local` 0.12.0 candidate source, whose manifest depends on
 `qubit-fs` 0.4 and `qubit-local-files` 0.6.0. It validates the same source layout
-shown by the dependency paths above. `qubit-operation` resolves from crates.io at
-`^0.3.1`; no `rs-operation` checkout is needed.
+shown by the dependency paths above. In this source fixture, `qubit-operation`
+`^0.3.1` resolves from the sibling `rs-operation` candidate. The standalone
+Quick Start dependency block leaves `qubit-operation` to crates.io.
 
 <!-- example: quick-start -->
 ```rust
@@ -201,8 +202,9 @@ The dedicated workflow runs this same entry point against fixed sibling
 repository revisions. Locally, it uses the sibling repositories currently
 present. The source manifests require `rs-fs-local` 0.12.0 candidate source,
 `rs-fs-registry`, `rs-fs-testkit`, and `rs-local-files` 0.6.0 beside `rs-fs`.
-`rs-redact` publishes `qubit-redact` 0.10, and `qubit-operation` 0.3.1 also
-resolves from crates.io; neither requires a sibling checkout.
+The source candidate for `qubit-operation` is also checked out as `rs-operation`
+beside `rs-fs`; registry consumers continue to resolve the published crate.
+`rs-redact` publishes `qubit-redact` 0.10 and does not require a sibling checkout.
 
 <!-- source-layout -->
 ```text
@@ -211,7 +213,8 @@ parent/
 ├── rs-fs-local/
 ├── rs-fs-registry/
 ├── rs-fs-testkit/
-└── rs-local-files/
+├── rs-local-files/
+└── rs-operation/
 ```
 
 A standalone checkout or crate source archive does not supply this local

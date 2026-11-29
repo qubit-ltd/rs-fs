@@ -22,8 +22,15 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: qubit-ltd/rs-fs-local
-          ref: 1369d7c7e8062455c67b69f104d51b1ab64f9cbc # rs-fs-local candidate
+          ref: 975f44ebc983cb9fd5eeb6a94b1a64606a9fdddf # rs-fs-local candidate
           path: rust-common/rs-fs-local
+      - name: Check out rs-operation
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: qubit-ltd/rs-operation
+          ref: c9c4f9c5ded948d250cd930b45a8ae93263e5be0 # rs-operation candidate
+          fetch-depth: 0
+          path: rust-common/rs-operation
       - name: Check out rs-fs-testkit
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -40,7 +47,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: qubit-ltd/rs-local-files
-          ref: 5a7067fe97c28823de792f42a7718cfd36793835 # rs-local-files candidate
+          ref: 32532031fceeb81be880d78ca2706045a0400867 # rs-local-files candidate
           path: rust-common/rs-local-files
       - name: Install Rust 1.94.0
         run: rustup toolchain install 1.94.0 --profile minimal

@@ -53,7 +53,8 @@ checked = "2026-11-24"
 
 源码 fixture 使用同级 `rs-fs-local` 0.12.0 候选源码；其 manifest 依赖 `qubit-fs` 0.4 和
 `qubit-local-files` 0.6.0。上面的独立项目使用相同源码布局。
-`qubit-operation` 使用 crates.io 上的 `^0.3.1`，不需要 `rs-operation` checkout。
+在源码 fixture 中，`qubit-operation` 的 `^0.3.1` 约束由同级 `rs-operation` 候选满足；
+独立快速开始依赖配置则由 crates.io 解析 `qubit-operation`。
 
 <!-- example: quick-start -->
 ```rust
@@ -172,8 +173,9 @@ bash scripts/check-documentation-examples.sh
 
 独立 workflow 使用固定的同级仓库版本运行此入口；本地入口使用当前检出的同级仓库内容。
 源码 manifest 需要 `rs-fs-local` 0.12.0 候选源码、`rs-fs-registry`、`rs-fs-testkit` 和
-`rs-local-files` 0.6.0 与 `rs-fs` 位于同一父目录。`rs-redact` 发布的 `qubit-redact` 0.10 和
-`qubit-operation` 0.3.1 均从 crates.io 解析，不需要对应源码 checkout。
+`rs-local-files` 0.6.0 与 `rs-fs` 位于同一父目录。源码候选还会将 `qubit-operation`
+对应的 `rs-operation` checkout 放在旁边；registry 消费方仍解析已发布的 crate。
+`rs-redact` 发布的 `qubit-redact` 0.10，不需要同级源码 checkout。
 
 <!-- source-layout -->
 ```text
@@ -182,7 +184,8 @@ parent/
 ├── rs-fs-local/
 ├── rs-fs-registry/
 ├── rs-fs-testkit/
-└── rs-local-files/
+├── rs-local-files/
+└── rs-operation/
 ```
 
 仅克隆 `rs-fs` 或下载 crate 源码包不包含该本地布局。兼容的 0.4 发布版本可用后，

@@ -12,7 +12,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/rust-common/report-app/src"
 ln -s "$project_root" "$scratch/rust-common/rs-fs"
-for sibling in rs-fs-local rs-fs-registry rs-fs-testkit rs-local-files; do
+for sibling in rs-fs-local rs-fs-registry rs-fs-testkit rs-local-files rs-operation; do
     if [[ -d "$project_root/../$sibling" ]]; then
         ln -s "$project_root/../$sibling" "$scratch/rust-common/$sibling"
     fi
@@ -30,6 +30,7 @@ app = Path(sys.argv[2])
 readme = (root / 'README.md').read_text(encoding='utf-8')
 dependencies = checker.marked_fence(readme, checker.QUICK_START_DEPENDENCIES, 'toml', 'README.md')
 (app / 'Cargo.toml').write_text('[package]\nname = \"qubit-fs-quick-start-consumer\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n\n' + dependencies + '\n', encoding='utf-8')
+(app / 'Cargo.toml').open('a', encoding='utf-8').write('[patch.crates-io]\nqubit-operation = { path = "../rs-operation" }\n')
 match = checker.PATTERN.search(readme)
 assert match and match.group(1) == 'quick-start'
 source = checker.RUST_FILE_HEADER.sub('', checker.SOURCES['quick-start'].read_text(encoding='utf-8'), count=1)
