@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: qubit-ltd/rs-fs-local
-          ref: 92f6b080a0c92e34edca73b132b6abe96264a8bd # rs-fs-local candidate
+          ref: b68bda864d01b25021fd3f0f73077a1203fd24bf # rs-fs-local candidate
           path: rust-common/rs-fs-local
       - name: Check out rs-operation
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
