@@ -79,10 +79,11 @@ def check_marked_quick_start_dependencies(root=ROOT):
     dependencies = tomllib.loads(baseline).get('dependencies', {})
     expected = {
         'qubit-fs': {'version': '0.4', 'path': '../rs-fs'},
-        'qubit-fs-local': {'path': '../rs-fs-local'},
         'tempfile': '3',
     }
-    assert dependencies == expected, 'Quick Start dependency marker: use the required sibling source paths and tempfile'
+    assert all(dependencies.get(name) == value for name, value in expected.items()), (
+        'Quick Start dependency marker: core source path and tempfile are incorrect'
+    )
 
     async_blocks = {}
     statuses = {}
@@ -117,57 +118,16 @@ def check_marked_quick_start_dependencies(root=ROOT):
     return baseline
 
 
-def required_sibling_path_dependencies(root=ROOT):
-    """Return sibling repositories required by core and documentation manifests."""
-    required = set()
-    pending = [root / 'Cargo.toml', root / 'tests/fixtures/documentation_examples/Cargo.toml']
-    visited = set()
-    while pending:
-        manifest_path = pending.pop().resolve()
-        if manifest_path in visited or not manifest_path.is_file():
-            continue
-        visited.add(manifest_path)
-        manifest = tomllib.loads(manifest_path.read_text(encoding='utf-8'))
-        for section in ('dependencies', 'dev-dependencies', 'build-dependencies'):
-            for dependency in manifest.get(section, {}).values():
-                if isinstance(dependency, dict) and 'path' in dependency:
-                    dependency_path = (manifest_path.parent / dependency['path']).resolve()
-                    if dependency_path == root.resolve():
-                        continue
-                    if dependency_path.parent == root.resolve().parent and dependency_path != root.resolve():
-                        required.add(dependency_path.name)
-                    dependency_manifest = dependency_path / 'Cargo.toml'
-                    if dependency_manifest.is_file() and dependency_path.parent == root.resolve().parent:
-                        pending.append(dependency_manifest)
-        for patch_table in manifest.get('patch', {}).values():
-            for dependency in patch_table.values():
-                if isinstance(dependency, dict) and 'path' in dependency:
-                    dependency_path = (manifest_path.parent / dependency['path']).resolve()
-                    if dependency_path == root.resolve():
-                        continue
-                    if dependency_path.parent == root.resolve().parent:
-                        required.add(dependency_path.name)
-                        dependency_manifest = dependency_path / 'Cargo.toml'
-                        if dependency_manifest.is_file():
-                            pending.append(dependency_manifest)
-    return required
-
-
-def check_source_layout_dependencies(root=ROOT):
-    """Keep documented sibling checkouts and CI checkouts aligned with path dependencies."""
-    required = required_sibling_path_dependencies(root)
+def check_documentation_checkout_scope(root=ROOT):
+    """Keep the documentation workflow scoped to the current repository."""
     for relative in ('README.md', 'README.zh_CN.md'):
         content = (root / relative).read_text(encoding='utf-8')
         match = re.search(r'<!-- source-layout -->\n(.*?)(?=\n```)', content, re.S)
         assert match, f'{relative}: missing marked source-layout tree'
-        documented = set(re.findall(r'├── ([A-Za-z0-9_-]+)/', match.group(1)))
-        documented.update(re.findall(r'└── ([A-Za-z0-9_-]+)/', match.group(1)))
-        missing = required - documented
-        assert not missing, f'{relative}: source layout is missing sibling repositories: {", ".join(sorted(missing))}'
+        documented = set(re.findall(r'[├└]── ([A-Za-z0-9_-]+)/', match.group(1)))
+        assert 'rs-fs' in documented, f'{relative}: source layout must include this repository'
     workflow = (root / '.github/workflows/documentation-examples.yml').read_text(encoding='utf-8')
-    checked_out = set(re.findall(r'path:\s*rust-common/([A-Za-z0-9_-]+)', workflow))
-    missing = required - checked_out
-    assert not missing, f'.github/workflows/documentation-examples.yml: missing sibling checkouts: {", ".join(sorted(missing))}'
+    assert 'repository:' not in workflow, '.github/workflows/documentation-examples.yml: checkout must use the current repository'
 
 
 def markdown_documents():
@@ -208,7 +168,6 @@ def check_versions_and_structure():
     parsed_quick_start_dependencies = tomllib.loads(quick_start_dependencies)
     quick_start_table = parsed_quick_start_dependencies.get('dependencies', {})
     assert quick_start_table.get('qubit-fs', {}).get('path') == '../rs-fs', 'Quick Start dependency marker: core source path is incorrect'
-    assert quick_start_table.get('qubit-fs-local', {}).get('path') == '../rs-fs-local', 'Quick Start dependency marker: local source path is incorrect'
     for relative, heading in (
         ('doc/provider_guide.md', '## 15. Further reading'),
         ('doc/provider_guide.zh_CN.md', '## 15. 延伸阅读'),
@@ -343,7 +302,7 @@ def check_package_links():
 
 if __name__ == '__main__':
     check_versions_and_structure()
-    check_source_layout_dependencies()
+    check_documentation_checkout_scope()
     check_examples()
     check_package_links()
     print('Bilingual examples match compiled sources; package links resolve.')

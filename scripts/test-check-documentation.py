@@ -100,7 +100,7 @@ class QuickStartDependencyMarkerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'doc').mkdir()
-            content = '''<!-- dependencies: quick-start -->\n```toml\n[dependencies]\nqubit-fs = { version = "0.4", path = "../rs-fs" }\nqubit-fs-local = { path = "../rs-fs-local" }\ntempfile = "3"\n```\n<!-- dependencies: quick-start-async -->\n```toml\n[dependencies]\nqubit-fs = { version = "0.4", path = "../rs-fs", features = ["async"] }\n```\n<!-- release-status: quick-start -->\n```toml\n[release]\ncore_status = "published"\nchecked = "2026-11-26"\n```\nsrc/main.rs cargo run --manifest-path ../report-app/Cargo.toml report ready'''
+            content = '''<!-- dependencies: quick-start -->\n```toml\n[dependencies]\nqubit-fs = { version = "0.4", path = "../rs-fs" }\ntempfile = "3"\n```\n<!-- dependencies: quick-start-async -->\n```toml\n[dependencies]\nqubit-fs = { version = "0.4", path = "../rs-fs", features = ["async"] }\n```\n<!-- release-status: quick-start -->\n```toml\n[release]\ncore_status = "published"\nchecked = "2026-11-26"\n```\nsrc/main.rs cargo run --manifest-path ../report-app/Cargo.toml report ready'''
             paths = ('README.md', 'README.zh_CN.md', 'doc/user_guide.md', 'doc/user_guide.zh_CN.md')
             for relative in paths:
                 (root / relative).write_text(content, encoding='utf-8')
@@ -113,7 +113,7 @@ class QuickStartDependencyMarkerTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, 'valid ISO date'):
                 checker.check_marked_quick_start_dependencies(root)
 
-    def test_marked_dependencies_require_source_paths_and_match_all_documents(self):
+    def test_marked_dependencies_require_core_path_and_match_all_documents(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'doc').mkdir()
@@ -121,7 +121,6 @@ class QuickStartDependencyMarkerTests(unittest.TestCase):
 ```toml
 [dependencies]
 qubit-fs = { version = "0.4", path = "../rs-fs" }
-qubit-fs-local = { path = "../rs-fs-local" }
 tempfile = "3"
 ```
 
@@ -137,25 +136,20 @@ qubit-fs = { version = "0.4", path = "../rs-fs", features = ["async"] }
 core_status = "not-published"
 checked = "2026-11-25"
 ```
-Create a sibling caller, copy the program to `src/main.rs`, then run
+Create an independent caller, copy the program to `src/main.rs`, then run
 `cargo run --manifest-path ../report-app/Cargo.toml`; it prints `report ready`.
 '''
             for relative in ('README.md', 'README.zh_CN.md', 'doc/user_guide.md', 'doc/user_guide.zh_CN.md'):
                 (root / relative).write_text(valid, encoding='utf-8')
             self.assertIn('path = "../rs-fs"', checker.check_marked_quick_start_dependencies(root))
-            wrong_path = valid.replace('../rs-fs-local', '../rs-local-files')
+            wrong_path = valid.replace('../rs-fs', '../rs-core-copy')
             (root / 'README.md').write_text(wrong_path, encoding='utf-8')
             with self.assertRaisesRegex(AssertionError, 'differs from README'):
                 checker.check_marked_quick_start_dependencies(root)
             registry = valid.replace('qubit-fs = { version = "0.4", path = "../rs-fs" }', 'qubit-fs = "0.4"')
             for relative in ('README.md', 'README.zh_CN.md', 'doc/user_guide.md', 'doc/user_guide.zh_CN.md'):
                 (root / relative).write_text(registry, encoding='utf-8')
-            with self.assertRaisesRegex(AssertionError, 'required sibling source paths'):
-                checker.check_marked_quick_start_dependencies(root)
-            wrong_sibling = valid.replace('../rs-fs-local', '../rs-local-files')
-            for relative in ('README.md', 'README.zh_CN.md', 'doc/user_guide.md', 'doc/user_guide.zh_CN.md'):
-                (root / relative).write_text(wrong_sibling, encoding='utf-8')
-            with self.assertRaisesRegex(AssertionError, 'required sibling source paths'):
+            with self.assertRaisesRegex(AssertionError, 'core source path'):
                 checker.check_marked_quick_start_dependencies(root)
             (root / 'README.md').write_text(valid, encoding='utf-8')
             (root / 'doc/user_guide.zh_CN.md').write_text(valid.replace('checked = "2026-11-25"', 'checked = "2026-11-23"'), encoding='utf-8')
@@ -164,76 +158,19 @@ Create a sibling caller, copy the program to `src/main.rs`, then run
 
 
 class CurrentPackageVersionTests(unittest.TestCase):
-    def test_local_files_06_is_not_mistaken_for_a_stale_core_version(self):
-        self.assertIsNone(checker.STALE_CORE_VERSION.search('qubit-local-files = "0.6.0"'))
+    def test_current_core_package_version_is_detected(self):
         self.assertIsNotNone(checker.STALE_CORE_VERSION.search('qubit-fs = "0.6"'))
         self.assertIsNotNone(checker.STALE_CORE_VERSION.search('qubit-fs = { version = "0.6.0" }'))
 
 
 class SourceLayoutDependencyTests(unittest.TestCase):
-    def make_project(self, root):
-        (root / 'tests/fixtures/documentation_examples').mkdir(parents=True)
-        (root / '.github/workflows').mkdir(parents=True)
-        (root / 'Cargo.toml').write_text('[dependencies]\nqubit-operation = "^0.3.1"\n', encoding='utf-8')
-        fixture = root / 'tests/fixtures/documentation_examples/Cargo.toml'
-        fixture.write_text(
-            '[dependencies]\nqubit-fs = { path = "../../../" }\n'
-            'qubit-operation = "^0.3.1"\n'
-            '[patch.crates-io]\nqubit-fs-local = { path = "../../../../rs-fs-local" }\n'
-            'qubit-local-files = { path = "../../../../rs-local-files" }\n', encoding='utf-8')
-        (root.parent / 'rs-fs-local').mkdir()
-        (root.parent / 'rs-fs-local/Cargo.toml').write_text(
-            '[dependencies]\nqubit-fs-registry = { path = "../rs-fs-registry" }\n'
-            '[dev-dependencies]\nqubit-fs-testkit = { path = "../rs-fs-testkit" }\n', encoding='utf-8')
-        for name in ('rs-fs-registry', 'rs-fs-testkit', 'rs-local-files'):
-            (root.parent / name).mkdir(exist_ok=True)
-            (root.parent / name / 'Cargo.toml').write_text('[package]\nname = "fixture"\n', encoding='utf-8')
-        names = ('rs-fs', 'rs-fs-local', 'rs-fs-registry', 'rs-fs-testkit', 'rs-local-files')
-        tree = '<!-- source-layout -->\n```text\n' + '\n'.join(f'├── {name}/' for name in names) + '\n```\n'
-        for relative in ('README.md', 'README.zh_CN.md'):
-            (root / relative).write_text(tree, encoding='utf-8')
-        workflow = '\n'.join(f'path: rust-common/{name}' for name in names)
-        (root / '.github/workflows/documentation-examples.yml').write_text(workflow, encoding='utf-8')
+    def test_consumer_fixture_uses_only_the_core_crate(self):
+        manifest = checker.ROOT / 'tests/fixtures/core_consumer/Cargo.toml'
+        dependencies = checker.tomllib.loads(manifest.read_text(encoding='utf-8'))['dependencies']
+        self.assertEqual({'qubit-fs': {'path': '../../..'}}, dependencies)
 
-    def test_complete_bilingual_layout_and_workflow_pass(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / 'rs-fs'
-            root.mkdir()
-            self.make_project(root)
-            self.assertEqual(
-                {'rs-fs-local', 'rs-local-files', 'rs-fs-registry', 'rs-fs-testkit'},
-                checker.required_sibling_path_dependencies(root),
-            )
-            checker.check_source_layout_dependencies(root)
-
-    def test_each_language_must_list_every_required_sibling(self):
-        for relative in ('README.md', 'README.zh_CN.md'):
-            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory) / 'rs-fs'
-                root.mkdir()
-                self.make_project(root)
-                (root / relative).write_text('<!-- source-layout -->\n```text\n├── rs-fs/\n```\n', encoding='utf-8')
-                with self.assertRaisesRegex(AssertionError, relative):
-                    checker.check_source_layout_dependencies(root)
-
-    def test_new_sibling_path_dependency_must_be_documented(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / 'rs-fs'
-            root.mkdir()
-            self.make_project(root)
-            (root / 'Cargo.toml').write_text(
-                '[dependencies]\nqubit-operation = "^0.3.1"\nnew-provider = { path = "../rs-new-provider" }\n',
-                encoding='utf-8')
-            with self.assertRaisesRegex(AssertionError, 'rs-new-provider'):
-                checker.check_source_layout_dependencies(root)
-
-    def test_project_internal_paths_are_not_reported_as_sibling_repositories(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / 'rs-fs'
-            root.mkdir()
-            self.make_project(root)
-            (root / 'Cargo.toml').write_text('[dependencies]\nself = { path = "tests/fixtures/documentation_examples" }\n', encoding='utf-8')
-            self.assertNotIn('documentation_examples', checker.required_sibling_path_dependencies(root))
+    def test_documentation_workflow_checks_out_only_this_repository(self):
+        checker.check_documentation_checkout_scope()
 
 
 class MarkdownAnchorTests(unittest.TestCase):

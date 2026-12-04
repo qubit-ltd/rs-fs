@@ -51,10 +51,8 @@ checked = "2026-11-24"
 本地临时目录，写入报告，再以 1 KiB 上限读取，输出 `report ready`。退出时清理临时目录。此直接调用示例展示
 非托管兼容 API。文中引用的 `qubit-fs-local` 版本未被声明为实现了 0.4 SPI；集成使用时应选择为 0.4 构建的 provider。
 
-源码 fixture 使用同级 `rs-fs-local` 0.12.0 候选源码；其 manifest 依赖 `qubit-fs` 0.4 和
-`qubit-local-files` 0.6.0。上面的独立项目使用相同源码布局。
-在源码 fixture 中，`qubit-operation` 的 `^0.3.1` 约束由同级 `rs-operation` 候选满足；
-独立快速开始依赖配置则由 crates.io 解析 `qubit-operation`。
+快速开始程序以 `qubit-fs-local` 展示集成方式，并作为文档源码维护。下面的自动化 core consumer
+fixture 只依赖 `qubit-fs`，独立验证核心公开 API。
 
 <!-- example: quick-start -->
 ```rust
@@ -150,6 +148,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 不保证所有 provider 都支持全部能力，也不会在无 provider 规则的情况下把对象键自动
 变成层级路径。平台根目录和权限边界由所配置的 provider 决定。
 
+`rs-redact` crate 提供 URI 脱敏所用的 `qubit-redact` 0.10 系列依赖。
+
 ## 延伸阅读
 
 - [English user guide](doc/user_guide.md)
@@ -164,37 +164,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 测试
 
-统一的文档示例入口会检查双语示例、版本和包内相对链接，再编译、测试并运行 fixture。
-在同级 Qubit 源码仓库的 `rs-fs` 根目录中运行：
+统一的文档示例入口会检查双语示例、版本和包内相对链接，然后编译并测试只依赖
+`qubit-fs` 的自维护 consumer。快速开始示例用 `qubit-fs-local` 展示集成方式；CI 不会 checkout
+或运行下游项目。在 `rs-fs` 根目录运行：
 
 ```bash
 bash scripts/check-documentation-examples.sh
 ```
 
-独立 workflow 使用固定的同级仓库版本运行此入口；本地入口使用当前检出的同级仓库内容。
-源码 manifest 需要 `rs-fs-local` 0.12.0 候选源码、`rs-fs-registry`、`rs-fs-testkit` 和
-`rs-local-files` 0.6.0 与 `rs-fs` 位于同一父目录。源码候选还会将 `qubit-operation`
-对应的 `rs-operation` checkout 放在旁边；registry 消费方仍解析已发布的 crate。
-`rs-redact` 发布的 `qubit-redact` 0.10，不需要同级源码 checkout。
+workflow 从本仓库 checkout 检查文档 checker 和 core consumer fixture。若要针对兼容的本机 adapter
+验证快速开始集成，可自行创建以下可选同级布局，并在自己的应用项目中运行：
 
 <!-- source-layout -->
 ```text
 parent/
 ├── rs-fs/
-├── rs-fs-local/
-├── rs-fs-registry/
-├── rs-fs-testkit/
-├── rs-local-files/
-└── rs-operation/
+└── rs-fs-local/
 ```
-
-仅克隆 `rs-fs` 或下载 crate 源码包不包含该本地布局。兼容的 0.4 发布版本可用后，
-可在独立 Cargo 项目中使用“快速开始”的依赖配置与完整程序验证 registry 安装。当前源码 fixture 运行：
-
-文档 workflow 还会在集成验证前运行入口回归测试；核心 CI 仍检查本 crate 及其文档。
-
-fixture 使用固定的同级 revision 验证仓库源码，不验证 crates.io 发布包的安装；兼容发布版本可用后，
-再用独立项目验证 registry 安装。
 
 ```bash
 # 使用默认 feature 集运行测试

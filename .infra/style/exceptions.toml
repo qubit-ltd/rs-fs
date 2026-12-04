@@ -4,8 +4,3 @@ format = 1
 rule = "test-redirect"
 path = "tests/common/rustdoc_support.rs"
 reason = "Executable documentation tests include the shared provider implementation into a fixture module."
-
-[[exceptions]]
-rule = "test-redirect"
-path = "tests/fixtures/documentation_examples/src/lib.rs"
-reason = "The standalone documentation fixture includes its example modules as part of a separate crate."

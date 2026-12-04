@@ -61,11 +61,9 @@ shows the non-managed compatibility API. The referenced `qubit-fs-local` release
 is not asserted to implement the 0.4 SPI; use a provider built for 0.4 before
 using the snippet as an integration example.
 
-The fixture uses sibling `rs-fs-local` 0.12.0 candidate source, whose manifest depends on
-`qubit-fs` 0.4 and `qubit-local-files` 0.6.0. It validates the same source layout
-shown by the dependency paths above. In this source fixture, `qubit-operation`
-`^0.3.1` resolves from the sibling `rs-operation` candidate. The standalone
-Quick Start dependency block leaves `qubit-operation` to crates.io.
+The Quick Start program demonstrates integration with `qubit-fs-local`; it is
+maintained as documentation source. The automated core consumer fixture below
+depends only on `qubit-fs` and validates the public core API independently.
 
 <!-- example: quick-start -->
 ```rust
@@ -176,6 +174,9 @@ It does not implement cross-filesystem move, guarantee every provider capability
 or turn object keys into hierarchical paths without provider-specific rules.
 Platform roots and authority boundaries come from the configured provider.
 
+The `rs-redact` crate provides the `qubit-redact` 0.10 series dependency used
+for URI redaction.
+
 ## Learn More
 
 - [English user guide](doc/user_guide.md)
@@ -191,47 +192,26 @@ Platform roots and authority boundaries come from the configured provider.
 ## Testing
 
 The documentation entry point checks bilingual examples, versions, and
-package-relative links, then compiles, tests, and runs the fixture. From the
-`rs-fs` root in a sibling Qubit checkout, run:
+package-relative links, then compiles and tests a self-maintained consumer that
+depends only on `qubit-fs`. The Quick Start example uses `qubit-fs-local` as an
+integration illustration; CI does not check out or run downstream projects.
+From the `rs-fs` root, run:
 
 ```bash
 bash scripts/check-documentation-examples.sh
 ```
 
-The dedicated workflow runs this same entry point against fixed sibling
-repository revisions. Locally, it uses the sibling repositories currently
-present. The source manifests require `rs-fs-local` 0.12.0 candidate source,
-`rs-fs-registry`, `rs-fs-testkit`, and `rs-local-files` 0.6.0 beside `rs-fs`.
-The source candidate for `qubit-operation` is also checked out as `rs-operation`
-beside `rs-fs`; registry consumers continue to resolve the published crate.
-`rs-redact` publishes `qubit-redact` 0.10 and does not require a sibling checkout.
+The workflow checks the documentation checker and core consumer fixture from
+this repository checkout. To validate the Quick Start integration against a
+compatible local adapter, create this optional sibling layout and run it in
+your own application project:
 
 <!-- source-layout -->
 ```text
 parent/
 ├── rs-fs/
-├── rs-fs-local/
-├── rs-fs-registry/
-├── rs-fs-testkit/
-├── rs-local-files/
-└── rs-operation/
+└── rs-fs-local/
 ```
-
-A standalone checkout or crate source archive does not supply this local
-layout. After a compatible 0.4 release is available, validate registry
-installation by running the dependency block and complete program in Quick
-Start in a standalone Cargo project. The local source fixture runs:
-
-```bash
-bash scripts/check-documentation-examples.sh
-```
-
-The documentation workflow also runs entry point regression tests before the
-integration check; core CI continues to check this crate and its documentation.
-
-The fixture checks the repository source with fixed sibling revisions. It does
-not verify a published-crate installation; run the standalone project after a
-compatible release is available.
 
 ```bash
 # Run tests with the default feature set
