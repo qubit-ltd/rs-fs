@@ -145,9 +145,13 @@ def check_redact_dependency_description(root=ROOT):
     assert version, f'Cargo.toml: cannot derive qubit-redact version series from {requirement!r}'
     requirement_text = re.escape(requirement)
     description = re.compile(
-        r'rs-redact.{0,100}qubit-redact.{0,40}' + requirement_text
+        r'rs-redact.{0,100}qubit-redact.{0,40}(?:'
+        + r'(?P<marker>[`"\'’“‘])' + requirement_text + r'(?P=marker)'
         + r'(?![0-9A-Za-z_+-]|\.[0-9])'
-        + r'(?![`"\'’”)]*\s*,\s*(?:[<>=~^]|[0-9]))',
+        + r'|'
+        + requirement_text + r'(?![0-9A-Za-z_+-]|\.[0-9])'
+        + r'(?![`"\'’”)]*\s*,\s*(?:[<>=~^]|[0-9]))'
+        + r')',
         re.S,
     )
     for relative in ('README.md', 'README.zh_CN.md'):
