@@ -17,7 +17,7 @@
 0.4 发布版本。当前请在 `rs-fs` 同级创建独立 Cargo 项目（例如 `report-app`），
 将下方标记的依赖配置放入其 `Cargo.toml`，并把[直接调用兼容示例](#直接调用兼容示例)
 中的完整程序复制到 `report-app/src/main.rs`。运行 `cargo run --manifest-path ../report-app/Cargo.toml`，
-预期输出 `report ready`。源码路径会从同级 checkout 加载核心库和本机 adapter。
+预期输出 `report ready`。核心库和本机 adapter 的源码路径指向两个同级 checkout；自动化 consumer fixture 只测试核心 crate。
 
 <!-- dependencies: quick-start -->
 ```toml
@@ -52,7 +52,7 @@ checked = "2026-11-24"
 非托管兼容 API。文中引用的 `qubit-fs-local` 版本未被声明为实现了 0.4 SPI；集成使用时应选择为 0.4 构建的 provider。
 
 快速开始程序以 `qubit-fs-local` 展示集成方式，并作为文档源码维护。下面的自动化 core consumer
-fixture 只依赖 `qubit-fs`，独立验证核心公开 API。
+fixture 只依赖 `qubit-fs`，测试同步核心公开类型；它不会运行本机 adapter 示例，也不覆盖异步恢复。
 
 <!-- example: quick-start -->
 ```rust
@@ -164,16 +164,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 测试
 
-统一的文档示例入口会检查双语示例、版本和包内相对链接，然后编译并测试只依赖
-`qubit-fs` 的自维护 consumer。快速开始示例用 `qubit-fs-local` 展示集成方式；CI 不会 checkout
-或运行下游项目。在 `rs-fs` 根目录运行：
+统一的文档检查入口会比对双语示例文本、版本和包内相对链接，然后编译并测试只使用
+`qubit-fs` 同步公开类型的自维护 consumer。它不会运行快速开始中的本机 adapter 示例，也不测试异步恢复。
+CI 不会 checkout 或运行下游项目。在 `rs-fs` 根目录运行：
 
 ```bash
 bash scripts/check-documentation-examples.sh
 ```
 
-workflow 从本仓库 checkout 检查文档 checker 和 core consumer fixture。若要针对兼容的本机 adapter
-验证快速开始集成，可自行创建以下可选同级布局，并在自己的应用项目中运行：
+workflow 从本仓库 checkout 检查文档 checker 和 core consumer fixture。若要使用兼容的本机 adapter
+运行快速开始示例，可自行创建以下可选同级布局，并在自己的应用项目中运行：
 
 <!-- source-layout -->
 ```text

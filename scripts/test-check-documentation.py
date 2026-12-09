@@ -59,7 +59,7 @@ class RedactDependencyDescriptionTests(unittest.TestCase):
         self.check_with('`rs-redact` (`qubit-redact` ^0.11)', '`rs-redact`（`qubit-redact` `^0.11`）', '^0.11')
 
     def test_correct_bilingual_text_uses_core_manifest_series_table_form(self):
-        self.check_with('`rs-redact` (`qubit-redact` 0.12 series)', '`rs-redact`（`qubit-redact` 0.12 系列）', '^0.12', table=True)
+        self.check_with('`rs-redact` (`qubit-redact` ^0.12)', '`rs-redact`（`qubit-redact` `^0.12`）', '^0.12', table=True)
 
     def test_english_wrong_package_fails(self):
         with self.assertRaises(AssertionError):
@@ -167,7 +167,7 @@ class SourceLayoutDependencyTests(unittest.TestCase):
     def test_consumer_fixture_uses_only_the_core_crate(self):
         manifest = checker.ROOT / 'tests/fixtures/core_consumer/Cargo.toml'
         dependencies = checker.tomllib.loads(manifest.read_text(encoding='utf-8'))['dependencies']
-        self.assertEqual({'qubit-fs': {'path': '../../..'}}, dependencies)
+        self.assertEqual({'qubit-fs': {'path': '../../..', 'version': '^0.4'}}, dependencies)
 
     def test_documentation_workflow_checks_out_only_this_repository(self):
         checker.check_documentation_checkout_scope()

@@ -21,8 +21,8 @@ marked dependency block below in its `Cargo.toml`, and copy the complete program
 in the [Direct-call compatibility example](#direct-call-compatibility-example)
 to `report-app/src/main.rs`. Run it with
 `cargo run --manifest-path ../report-app/Cargo.toml`; it prints `report ready`.
-The source paths resolve the core and local adapter from the same sibling
-checkout used by the documentation fixture.
+The core library and local adapter paths point to sibling checkouts. The
+automated consumer fixture tests only the core crate.
 
 <!-- dependencies: quick-start -->
 ```toml
@@ -62,8 +62,9 @@ is not asserted to implement the 0.4 SPI; use a provider built for 0.4 before
 using the snippet as an integration example.
 
 The Quick Start program demonstrates integration with `qubit-fs-local`; it is
-maintained as documentation source. The automated core consumer fixture below
-depends only on `qubit-fs` and validates the public core API independently.
+maintained as documentation source. The automated core consumer fixture below depends only on `qubit-fs` and tests
+synchronous public core types. It does not run the local adapter example or
+exercise asynchronous recovery.
 
 <!-- example: quick-start -->
 ```rust
@@ -191,10 +192,11 @@ for URI redaction.
 
 ## Testing
 
-The documentation entry point checks bilingual examples, versions, and
-package-relative links, then compiles and tests a self-maintained consumer that
-depends only on `qubit-fs`. The Quick Start example uses `qubit-fs-local` as an
-integration illustration; CI does not check out or run downstream projects.
+The documentation entry point checks bilingual example text, versions, and
+package-relative links, then compiles and tests a self-maintained consumer of
+synchronous public types from `qubit-fs`. It does not run the Quick Start local
+adapter example or test asynchronous recovery. CI does not check out or run
+downstream projects.
 From the `rs-fs` root, run:
 
 ```bash
@@ -202,9 +204,9 @@ bash scripts/check-documentation-examples.sh
 ```
 
 The workflow checks the documentation checker and core consumer fixture from
-this repository checkout. To validate the Quick Start integration against a
-compatible local adapter, create this optional sibling layout and run it in
-your own application project:
+this repository checkout. To run the Quick Start example with a compatible
+local adapter, create this optional sibling layout and run it in your own
+application project:
 
 <!-- source-layout -->
 ```text
