@@ -146,7 +146,8 @@ def check_redact_dependency_description(root=ROOT):
     requirement_text = re.escape(requirement)
     description = re.compile(
         r'rs-redact.{0,100}qubit-redact.{0,40}' + requirement_text
-        + r'(?![0-9A-Za-z_+-]|\.[0-9])',
+        + r'(?![0-9A-Za-z_+-]|\.[0-9])'
+        + r'(?![`"\'’”)]*\s*,\s*(?:[<>=~^]|[0-9]))',
         re.S,
     )
     for relative in ('README.md', 'README.zh_CN.md'):
