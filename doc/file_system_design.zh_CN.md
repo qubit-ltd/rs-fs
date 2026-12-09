@@ -322,12 +322,16 @@ Conditional 或不支持范围读取的 provider 仍可顺序读取前缀。Best
 ## 0.4 的打开失败与恢复协议
 
 同步、异步门面的 `open_writer`、`create_temp_file` 和 `create_temp_directory`
-均返回 `OpenFailure<R>`。`Preflight` 和 `ProviderOpen` 阶段没有可交回的会话；
-`OutcomeValidation` 表示 provider 已返回会话，但身份校验失败。此时错误持有
-`RejectedWriter`、`RejectedAsyncWriter`、`RejectedTempResource` 或
-`RejectedAsyncTempResource`，仅允许显式 abort/cleanup，不提供写入、commit、keep、
-persist 或原始 session。应用应保留错误，或用 `take_recovery` 接管会话；库不提供会
-丢失恢复责任的普通 `FsError` 转换。
+均返回 `OpenFailure<R>`。`Preflight` 在 provider I/O 前失败，不会有恢复 session。
+`ProviderOpen` 表示 provider 未返回已打开的 envelope；writer 打开失败不会产生门面恢复 session。
+但临时资源的 recoverable SPI 可在创建失败时交回部分创建资源的 cleanup session，门面会将其包装为
+`RejectedTempResource` 或 `RejectedAsyncTempResource`。兼容旧 `create_temp_file` 和
+`create_temp_directory` 方法的默认桥接只包装错误，不会交回部分创建 session。`OutcomeValidation`
+表示 provider 已返回 session，但身份校验失败；错误会持有 `RejectedWriter`、
+`RejectedAsyncWriter`、`RejectedTempResource` 或 `RejectedAsyncTempResource`。
+这些恢复句柄仅允许显式 abort/cleanup，不提供写入、commit、keep、persist 或原始 session。
+应用应保留错误，或用 `take_recovery` 接管 session；库不提供会丢失恢复责任的普通
+`FsError` 转换。
 
 清理失败或已轮询的清理 future 被取消后，会话仍保留，清理状态变为
 `RecoveryCleanupState::Indeterminate`；丢弃未轮询的 future 不改变状态。
@@ -345,8 +349,8 @@ persist 或原始 session。应用应保留错误，或用 `take_recovery` 接�
 已确认字节数和恢复会话。对于打开阶段的 copy 碰撞，只有 provider 打开失败、明确证明无副作用且没有隔离会话
 时，才能把碰撞按 Skip 处理；打开身份违例仍是结果不确定的失败。
 
-provider 尚未交回的会话无法由核心接管。打开失败或取消之前在 provider 内部创建的资源，
-仍由 provider 负责保留和回收。
+Provider 仍负责保留和回收未通过 recoverable SPI 交还给核心的 session 及其资源，包括 provider
+内部创建但未交回的资源。
 
 ## 读取窗口与分配上限
 
