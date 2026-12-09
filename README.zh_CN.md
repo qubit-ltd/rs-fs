@@ -148,7 +148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 不保证所有 provider 都支持全部能力，也不会在无 provider 规则的情况下把对象键自动
 变成层级路径。平台根目录和权限边界由所配置的 provider 决定。
 
-`rs-redact` crate 提供 URI 脱敏所用的 `qubit-redact` 0.10 系列依赖。
+`rs-redact` crate 提供 URI 脱敏所用的 `qubit-redact` `^0.11` 依赖。
 
 ## 延伸阅读
 

@@ -174,7 +174,7 @@ It does not implement cross-filesystem move, guarantee every provider capability
 or turn object keys into hierarchical paths without provider-specific rules.
 Platform roots and authority boundaries come from the configured provider.
 
-The `rs-redact` crate provides the `qubit-redact` 0.10 series dependency used
+The `rs-redact` crate provides the `qubit-redact` ^0.11 dependency used
 for URI redaction.
 
 ## Learn More

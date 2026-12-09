@@ -56,26 +56,26 @@ class RedactDependencyDescriptionTests(unittest.TestCase):
         read.assert_any_call(root / 'Cargo.toml', encoding='utf-8')
 
     def test_correct_bilingual_text_uses_core_manifest_series_string_form(self):
-        self.check_with('`rs-redact` (`qubit-redact` 0.10 series)', '`rs-redact`（`qubit-redact` 0.10 系列）', '^0.10')
+        self.check_with('`rs-redact` (`qubit-redact` ^0.11)', '`rs-redact`（`qubit-redact` `^0.11`）', '^0.11')
 
     def test_correct_bilingual_text_uses_core_manifest_series_table_form(self):
         self.check_with('`rs-redact` (`qubit-redact` 0.12 series)', '`rs-redact`（`qubit-redact` 0.12 系列）', '^0.12', table=True)
 
     def test_english_wrong_package_fails(self):
         with self.assertRaises(AssertionError):
-            self.check_with('`rs-redact` (`qubit-fs` 0.10)', '`rs-redact`（`qubit-redact` 0.10 系列）', '^0.10')
+            self.check_with('`rs-redact` (`qubit-fs` 0.10)', '`rs-redact`（`qubit-redact` `^0.11`）', '^0.11')
 
     def test_chinese_wrong_package_fails(self):
         with self.assertRaises(AssertionError):
-            self.check_with('`rs-redact` (`qubit-redact` 0.10 series)', '`rs-redact`（`qubit-fs` 0.10）', '^0.10')
+            self.check_with('`rs-redact` (`qubit-redact` ^0.11)', '`rs-redact`（`qubit-fs` 0.10）', '^0.11')
 
     def test_english_wrong_version_fails(self):
         with self.assertRaises(AssertionError):
-            self.check_with('`rs-redact` (`qubit-redact` 0.9 series)', '`rs-redact`（`qubit-redact` 0.10 系列）', '^0.10')
+            self.check_with('`rs-redact` (`qubit-redact` ^0.10)', '`rs-redact`（`qubit-redact` `^0.11`）', '^0.11')
 
     def test_chinese_wrong_version_fails(self):
         with self.assertRaises(AssertionError):
-            self.check_with('`rs-redact` (`qubit-redact` 0.10 series)', '`rs-redact`（`qubit-redact` 0.9 系列）', '^0.10')
+            self.check_with('`rs-redact` (`qubit-redact` ^0.11)', '`rs-redact`（`qubit-redact` `^0.10`）', '^0.11')
 
 
 class QuickStartDependencyMarkerTests(unittest.TestCase):
