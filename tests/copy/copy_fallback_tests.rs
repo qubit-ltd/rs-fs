@@ -390,7 +390,10 @@ impl FileSystemSpi for RecordingSpi {
         } else {
             Box::new(Cursor::new(b"bytes".to_vec()))
         };
-        Ok(OpenedReader::new(info(request.path()), reader))
+        Ok(OpenedReader::new(
+            reader_info(request.path(), self.source_kind.clone()),
+            reader,
+        ))
     }
     fn open_writer(&self, request: OpenWriterRequest<'_>) -> FsResult<OpenedWriter> {
         self.calls
@@ -622,6 +625,10 @@ fn info(path: &Path) -> OpenedFileInfo {
         path.clone(),
     )
     .with_metadata(FileMetadata::new(FileKind::File).with_len(Some(5)))
+}
+/// Returns opened source metadata with the selected resource kind.
+fn reader_info(path: &Path, kind: FileKind) -> OpenedFileInfo {
+    info(path).with_metadata(FileMetadata::new(kind).with_len(Some(5)))
 }
 /// Returns an unused-operation provider error.
 fn unused() -> FsError {

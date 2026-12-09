@@ -1052,9 +1052,7 @@ fn test_execution_binding_group_keeps_parent_target_for_children_after_group_clo
         stop_requests: Arc::new(Mutex::new(Vec::new())),
         prepared_probe: Arc::new(Mutex::new(None)),
     }));
-    let root_binding = FsExecutionBinding::new(manager.clone())
-        .with_group(&group)
-        .unwrap();
+    let root_binding = FsExecutionBinding::new(manager.clone()).with_group(&group).unwrap();
     let mut parent = group
         .try_submit(Default::default(), {
             let provider = Arc::clone(&provider);
@@ -1099,10 +1097,12 @@ fn test_execution_binding_group_keeps_parent_target_for_children_after_group_clo
         other => panic!("unexpected parent outcome: {other:?}"),
     };
     let parent_settlement = parent.wait_settlement().unwrap();
-    assert!(parent_settlement
-        .children
-        .iter()
-        .any(|child| child.operation_id == child_id));
+    assert!(
+        parent_settlement
+            .children
+            .iter()
+            .any(|child| child.operation_id == child_id)
+    );
 
     let rejected = match root_binding.submit_write(
         provider.as_ref(),
@@ -1116,10 +1116,7 @@ fn test_execution_binding_group_keeps_parent_target_for_children_after_group_clo
     assert!(rejected.preparation.is_none());
     assert_eq!(rejected.request.path.as_str(), "/group/root");
     assert_eq!(rejected.request.contents, b"returned-to-caller");
-    assert!(
-        effects.reserve().is_ok(),
-        "rejected request returns its effect slot"
-    );
+    assert!(effects.reserve().is_ok(), "rejected request returns its effect slot");
     let _ = manager.request_shutdown(ShutdownMode::Drain).wait().unwrap();
 }
 
