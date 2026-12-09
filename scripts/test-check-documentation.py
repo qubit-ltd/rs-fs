@@ -90,6 +90,38 @@ class RedactDependencyDescriptionTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.check_with('`rs-redact` (`qubit-redact` ^0.11)', '`rs-redact`（`qubit-redact` `^0.11.2`）', '^0.11')
 
+    def test_english_composite_requirement_must_match_manifest_exactly(self):
+        for later_item in ('<0.11.2', '0.11.2'):
+            with self.subTest(later_item=later_item), self.assertRaises(AssertionError):
+                self.check_with(
+                    f'`rs-redact` (`qubit-redact` ^0.11, {later_item})',
+                    '`rs-redact`（`qubit-redact` ^0.11）',
+                    '^0.11',
+                )
+
+    def test_chinese_composite_requirement_must_match_manifest_exactly(self):
+        for later_item in ('<0.11.2', '0.11.2'):
+            with self.subTest(later_item=later_item), self.assertRaises(AssertionError):
+                self.check_with(
+                    '`rs-redact` (`qubit-redact` ^0.11)',
+                    f'`rs-redact`（`qubit-redact` ^0.11, {later_item}）',
+                    '^0.11',
+                )
+
+    def test_complete_composite_requirement_matches_manifest_exactly(self):
+        self.check_with(
+            '`rs-redact` (`qubit-redact` ^0.11, <0.11.2)',
+            '`rs-redact`（`qubit-redact` `^0.11, <0.11.2`）',
+            '^0.11, <0.11.2',
+        )
+
+    def test_comma_followed_by_explanation_is_allowed(self):
+        self.check_with(
+            '`rs-redact` (`qubit-redact` ^0.11, as declared in Cargo.toml)',
+            '`rs-redact`（`qubit-redact` `^0.11`，详见 Cargo.toml）',
+            '^0.11',
+        )
+
 
 class QuickStartDependencyMarkerTests(unittest.TestCase):
     def test_real_bilingual_readmes_and_guides_have_matching_marked_dependencies(self):
