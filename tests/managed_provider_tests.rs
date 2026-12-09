@@ -1044,17 +1044,20 @@ fn test_execution_binding_group_keeps_parent_target_for_children_after_group_clo
     let effects = FsEffectSlotPool::new(1);
     let cleanup_released = Arc::new(AtomicBool::new(false));
     let settlement_gate = Arc::new(FakeSettlementGate::default());
-    let provider = FakeWriteProvider::new(FakeWriteMode::Success {
+    let provider = Arc::new(FakeWriteProvider::new(FakeWriteMode::Success {
         gate: None,
         cleanup_released,
         settlement_gate: Arc::clone(&settlement_gate),
         resource_ids: Arc::new(Mutex::new(Vec::new())),
         stop_requests: Arc::new(Mutex::new(Vec::new())),
         prepared_probe: Arc::new(Mutex::new(None)),
-    });
+    }));
+    let root_binding = FsExecutionBinding::new(manager.clone())
+        .with_group(&group)
+        .unwrap();
     let mut parent = group
         .try_submit(Default::default(), {
-            let provider = provider;
+            let provider = Arc::clone(&provider);
             let effects = effects.clone();
             let group = group.clone();
             let settlement_gate = Arc::clone(&settlement_gate);
@@ -1068,8 +1071,13 @@ fn test_execution_binding_group_keeps_parent_target_for_children_after_group_clo
                 assert!(duplicate.manager().with_group(&group).is_ok());
                 group.close_admission();
                 let submitted = binding
-                    .submit_write(&provider, write_request("/group/child", b"group-owned"), &effects)
+                    .submit_write(
+                        provider.as_ref(),
+                        write_request("/group/child", b"group-owned"),
+                        &effects,
+                    )
                     .unwrap_or_else(|_| panic!("an already-bound parent group admits its child"));
+                let child_id = submitted.operation.id();
                 let mut operation = submitted.operation;
                 assert!(matches!(
                     operation.wait_outcome().unwrap(),
@@ -1082,14 +1090,36 @@ fn test_execution_binding_group_keeps_parent_target_for_children_after_group_clo
                 drop(submitted.effect);
                 settlement_gate.release();
                 assert!(operation.wait_settlement().unwrap().all_released());
-                Ok::<_, ()>(())
+                Ok::<_, ()>(child_id)
             }
         })
         .expect("group parent operation accepted");
-    assert!(matches!(
-        parent.wait_outcome().unwrap(),
-        OperationOutcome::Succeeded(())
-    ));
+    let child_id = match parent.wait_outcome().unwrap() {
+        OperationOutcome::Succeeded(child_id) => child_id,
+        other => panic!("unexpected parent outcome: {other:?}"),
+    };
+    let parent_settlement = parent.wait_settlement().unwrap();
+    assert!(parent_settlement
+        .children
+        .iter()
+        .any(|child| child.operation_id == child_id));
+
+    let rejected = match root_binding.submit_write(
+        provider.as_ref(),
+        write_request("/group/root", b"returned-to-caller"),
+        &effects,
+    ) {
+        Ok(_) => panic!("a closed group must reject a root-target submission"),
+        Err(rejected) => rejected,
+    };
+    assert!(rejected.admission.is_some());
+    assert!(rejected.preparation.is_none());
+    assert_eq!(rejected.request.path.as_str(), "/group/root");
+    assert_eq!(rejected.request.contents, b"returned-to-caller");
+    assert!(
+        effects.reserve().is_ok(),
+        "rejected request returns its effect slot"
+    );
     let _ = manager.request_shutdown(ShutdownMode::Drain).wait().unwrap();
 }
 
