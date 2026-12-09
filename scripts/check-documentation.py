@@ -187,7 +187,7 @@ def check_examples():
         assert len(matches) == len(expected), f'{relative}: duplicated example IDs'
         for name, code in matches:
             source = RUST_FILE_HEADER.sub('', SOURCES[name].read_text(), count=1)
-            assert code + '\n' == source, f'{relative}: {name} differs from compiled fixture'
+            assert code + '\n' == source, f'{relative}: {name} differs from checked-in documentation example source'
 
 
 def markdown_anchors(text: str) -> set[str]:
