@@ -564,6 +564,11 @@ provider，门面仍独立校验该计数。
 中返回它。Provider 自行完成客户端流式传输时应报告 `CopyMethod::Native`；实际使用 clone、服务端
 或混合策略时分别报告 `Clone`、`ServerSide` 或 `Mixed`。
 
+对于门面拥有的流式回退，门面先 stat 源，并在打开 reader 前拒绝不支持的 metadata 或已知长度超出配置预算的情况。
+打开 reader 后，若其提供 metadata 则优先采用；若省略，则复用 stat 结果。门面在打开目标 writer 前再次校验所选
+metadata，并使用其资源类型统计成功复制。Provider 无须提供 reader metadata。字节预算限制实际传给 writer 的字节；
+超出预算的读取块可能已从源读取，但会在写入前被拒绝。该流程不保证 stat 和 open 之间源身份持续不变。
+
 `NonSensitiveMetadata` 按标准敏感性策略检查诊断键名，并在自动 `Debug` 输出中隐藏值，但会原样保存值。
 Provider 在保存诊断前负责清洗原生错误、URI 和 SDK 输出；显式读取值不代表它可以安全记录。
 

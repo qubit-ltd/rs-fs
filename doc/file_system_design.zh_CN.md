@@ -179,6 +179,12 @@ writer 支持 `AtomicReplace`，原生路径无副作用地拒绝后仍可回退
 复制预检。门面向 `CreateNew` writer 传递 Required 原子性，并在提交后核验实际原子性。
 `Skip` 与 Required 的组合、`Overwrite` 仍不能回退；要求服务端或持久复制、目录树复制、元数据保留、
 创建父目录、continue-on-error 和改变符号链接策略仍受原有限制；实际源必须是文件或对象。
+
+流式回退先 stat 源，并在打开 reader 前拒绝不支持的元数据或已知长度超出配置预算的情况。打开 reader 后，
+若其提供 metadata，则优先采用；否则复用 stat 结果。目标 writer 打开前会再次校验所选 metadata，成功复制统计
+使用其中的资源类型。Provider 无须提供 reader metadata。字节预算限制实际传给 writer 的字节；若读取到的一个
+数据块会超出预算，该块可能已从源读取，但会在写入前被拒绝。这些检查不保证 stat 与打开调用之间源身份持续不变。
+
 Required 原子性不等于持久性。在可静态判定时，不可能满足的要求应在副作用前拒绝。
 必需的服务端复制若不受支持，会在分派前拒绝。`ServerSideCopy` 为 Conditional 时允许尝试，
 但完成 outcome 仍须报告 `CopyMethod::ServerSide`，不允许流式回退。

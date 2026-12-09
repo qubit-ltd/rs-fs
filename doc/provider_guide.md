@@ -665,6 +665,17 @@ be returned in a completed `try_copy` outcome. A provider that completes its
 own client-side streamed transfer reports `CopyMethod::Native`; report
 `Clone`, `ServerSide`, or `Mixed` when those describe the actual strategy.
 
+For the facade-owned stream fallback, the facade stats the source and rejects
+unsupported metadata or a known length over the configured limit before
+opening the reader. After opening it, reader metadata takes precedence when
+present; if omitted, the facade reuses the stat result. It validates the
+selected metadata again before opening the destination writer and uses that
+metadata's resource kind for successful copy accounting. Reader metadata is
+optional. The byte budget limits bytes transferred to the writer; a read chunk
+that exceeds it may already have been consumed from the source, but is rejected
+before writing. This does not guarantee continuous source identity between
+stat and open.
+
 `NonSensitiveMetadata` checks diagnostic keys against the standard sensitivity
 policy and hides values from automatic `Debug` output, but it retains values
 unchanged. Providers must sanitize native errors, URIs, and SDK output before

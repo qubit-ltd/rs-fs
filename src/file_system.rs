@@ -787,7 +787,7 @@ impl FileSystem {
         self.delete(path, options, true)
     }
 
-    /// Reads one file into memory up to `max_bytes` after opening a reader.
+    /// Reads one file and returns at most `max_bytes` bytes.
     ///
     /// `max_bytes` is the maximum returned-data budget. The read may consume
     /// one additional sentinel byte to distinguish an exactly-at-limit file
@@ -795,16 +795,21 @@ impl FileSystem {
     /// rejected before provider I/O because its sentinel capacity cannot be
     /// represented.
     ///
+    /// It bounds returned content, not total memory use or bytes fetched by a
+    /// provider. The aggregate buffer grows fallibly and may temporarily
+    /// coexist with its previous allocation.
+    ///
     /// # Parameters
     /// - `path`: Logical file path to read.
     /// - `options`: Read range and behavior.
-    /// - `max_bytes`: Maximum number of bytes allowed in memory.
+    /// - `max_bytes`: Maximum number of content bytes returned; one additional
+    ///   sentinel byte may be consumed to detect overflow.
     ///
     /// # Returns
     /// The complete contents when the file fits within the byte cap.
     /// # Errors
-    /// Returns the reader or read error when validation, opening, or bounded
-    /// reading fails.
+    /// Returns `ResourceLimitExceeded` before I/O for `usize::MAX`, or a
+    /// validation, reader, read, or buffer-allocation error.
     #[inline]
     pub fn read_all(&self, path: &Path, options: ReadOptions, max_bytes: usize) -> FsResult<Vec<u8>> {
         ReadOperation::new(self).read_all(path, options, max_bytes)

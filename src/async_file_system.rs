@@ -502,8 +502,12 @@ impl AsyncFileSystem {
 
     /// Asynchronously reads an entire file while enforcing a strict byte cap.
     ///
-    /// The cap applies to bytes actually read, even when opened metadata
-    /// overestimates the resource length.
+    /// `max_bytes` bounds returned content, not total memory use or bytes
+    /// fetched by a provider. The aggregate buffer grows fallibly and may
+    /// temporarily coexist with its previous allocation. The read may consume
+    /// one extra sentinel byte to detect oversized content, but never returns
+    /// it. `usize::MAX` is rejected with `ResourceLimitExceeded` before I/O
+    /// because the sentinel capacity cannot be represented.
     ///
     /// Long aggregate reads may periodically return
     /// [`std::task::Poll::Pending`] even when the provider remains ready.
@@ -511,25 +515,21 @@ impl AsyncFileSystem {
     /// observe cancellation. It does not bound the time spent in a single
     /// provider poll or guarantee a scheduling order; cancellation cannot
     /// interrupt a provider poll already in progress. The byte cap bounds
-    /// the result size, not elapsed time. `max_bytes` is the maximum
-    /// returned-data budget. The read may consume one additional sentinel byte
-    /// to distinguish an exactly-at-limit file from an oversized file, but it
-    /// never returns that byte. `usize::MAX` is rejected before provider I/O
-    /// because its sentinel capacity cannot be represented.
+    /// the result size, not elapsed time.
     ///
     /// # Parameters
     ///
     /// - `path`: Logical path of the resource involved in this operation.
     /// - `options`: Read behavior and limits for opening or consuming the
     ///   resource.
-    /// - `max_bytes`: Maximum number of bytes this operation may return or
-    ///   consume.
+    /// - `max_bytes`: Maximum number of content bytes returned; one additional
+    ///   sentinel byte may be consumed to detect overflow.
     ///
     /// # Returns
     /// The file contents, bounded by `max_bytes`.
     /// # Errors
-    /// Returns the reader or read error when validation, opening, or bounded
-    /// reading fails.
+    /// Returns `ResourceLimitExceeded` before I/O for `usize::MAX`, or a
+    /// validation, reader, read, or buffer-allocation error.
     #[inline]
     pub async fn read_all(&self, path: &Path, options: ReadOptions, max_bytes: usize) -> FsResult<Vec<u8>> {
         AsyncReadOperation::new(self).read_all(path, options, max_bytes).await
@@ -542,10 +542,13 @@ impl AsyncFileSystem {
     /// events describe polls of SPI open/read futures only. An opened envelope
     /// is validated after the open `Ready` event; aggregate fairness yields
     /// do not generate events. `max_bytes` is the maximum returned-data budget.
+    /// It does not bound total memory use or provider prefetching; fallible
+    /// buffer growth may temporarily retain its previous allocation.
     /// The read may consume one additional sentinel byte to detect an oversized
     /// file, but never returns that byte. `usize::MAX` is rejected before the
-    /// observer or provider is called because its sentinel capacity cannot be
-    /// represented.
+    /// observer is called because its sentinel capacity cannot be represented;
+    /// this is returned as `ObservedReadError::Provider` carrying
+    /// `ResourceLimitExceeded`.
     ///
     /// # Type Parameters
     /// - `O`: Observer that controls and records provider boundaries.
@@ -553,16 +556,19 @@ impl AsyncFileSystem {
     /// # Parameters
     /// - `path`: File to read.
     /// - `options`: Options used to open the reader.
-    /// - `max_bytes`: Maximum accepted byte count.
+    /// - `max_bytes`: Maximum returned content byte count; one additional
+    ///   sentinel byte may be consumed to detect overflow.
     /// - `observer`: Boundary callback and provider-poll event receiver.
     ///
     /// # Returns
     /// The complete contents when they fit within `max_bytes`.
     ///
     /// # Errors
-    /// Returns [`ObservedReadError::Stopped`] when the observer stops before a
-    /// provider call, or [`ObservedReadError::Provider`] for validation,
-    /// provider, or buffer errors.
+    /// Returns [`ObservedReadError::Provider`] with `ResourceLimitExceeded`
+    /// before the observer or provider is called for `usize::MAX`, or
+    /// [`ObservedReadError::Stopped`] when the observer stops before a provider
+    /// call. Other validation, provider, and buffer errors are also carried by
+    /// [`ObservedReadError::Provider`].
     pub async fn read_all_observed<O: ReadIoObserver>(
         &self,
         path: &Path,

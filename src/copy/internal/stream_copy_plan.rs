@@ -92,7 +92,11 @@ impl<'a> StreamCopyPlan<'a> {
         Ok(())
     }
 
-    /// Validates source metadata before opening either stream handle.
+    /// Validates source metadata at the stream-copy checkpoints.
+    ///
+    /// The initial `stat` metadata is checked before opening the reader. After
+    /// the reader opens, its metadata is selected when present (otherwise the
+    /// `stat` metadata is reused) and checked again before opening the writer.
     ///
     /// # Parameters
     ///

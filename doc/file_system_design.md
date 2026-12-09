@@ -245,6 +245,18 @@ must satisfy `AtomicReplace`; `AtomicReplace` alone is insufficient for copy
 preflight. The facade passes Required atomicity to its `CreateNew` writer and
 validates the achieved atomicity at commit. `Skip` with Required atomicity and
 `Overwrite` remain ineligible.
+
+The streamed fallback stats the source first and rejects unsupported metadata
+or a known length over the configured limit before opening the reader. After
+opening it, metadata from that reader takes precedence when present; otherwise
+the stat result is reused. The selected metadata is checked again before the
+destination writer opens, and its resource kind supplies successful copy
+accounting. Providers are not required to return reader metadata. The byte
+limit bounds bytes transferred to the writer: a read chunk that would exceed
+it may already have been consumed from the source, but is rejected before any
+of that chunk is written. These checks do not promise continuous source
+identity across the stat and open calls.
+
 Required server-side or durable copy, tree copying, metadata preservation,
 parent creation, continue-on-error, and a changed symlink policy remain outside
 the fallback policy; the actual source must be file-like. Required atomicity
