@@ -787,13 +787,16 @@ impl FileSystem {
         self.delete(path, options, true)
     }
 
-    /// Reads one file and returns at most `max_bytes` bytes.
+    /// Reads the window selected by `options` and returns at most `max_bytes`
+    /// bytes from that window.
     ///
-    /// `max_bytes` is the maximum returned-data budget. The read may consume
-    /// one additional sentinel byte to distinguish an exactly-at-limit file
-    /// from an oversized file, but it never returns that byte. `usize::MAX` is
-    /// rejected before provider I/O because its sentinel capacity cannot be
-    /// represented.
+    /// `options` determines which resource window is opened. The byte budget
+    /// applies to the contents of that selected window; this reads the entire
+    /// resource only when `options` selects the entire resource. An empty
+    /// selected window fits a zero-byte budget. To detect whether the selected
+    /// window exceeds `max_bytes`, the read may consume one additional
+    /// sentinel byte, but it never returns that byte. `usize::MAX` is rejected
+    /// before provider I/O because its sentinel capacity cannot be represented.
     ///
     /// It bounds returned content, not total memory use or bytes fetched by a
     /// provider. The aggregate buffer grows fallibly and may temporarily
@@ -801,15 +804,20 @@ impl FileSystem {
     ///
     /// # Parameters
     /// - `path`: Logical file path to read.
-    /// - `options`: Read range and behavior.
-    /// - `max_bytes`: Maximum number of content bytes returned; one additional
-    ///   sentinel byte may be consumed to detect overflow.
+    /// - `options`: Read range and behavior that determine the window whose
+    ///   contents are read and checked against `max_bytes`.
+    /// - `max_bytes`: Maximum number of selected-window content bytes returned;
+    ///   one additional sentinel byte may be consumed to detect overflow.
     ///
     /// # Returns
-    /// The complete contents when the file fits within the byte cap.
+    /// The complete selected-window contents when they fit within the byte
+    /// cap. These are the complete resource contents only when `options`
+    /// selects the entire resource.
     /// # Errors
-    /// Returns `ResourceLimitExceeded` before I/O for `usize::MAX`, or a
-    /// validation, reader, read, or buffer-allocation error.
+    /// Returns `ResourceLimitExceeded` before I/O for `usize::MAX`, or after
+    /// reading enough of the selected window to detect that its contents exceed
+    /// `max_bytes`. Also returns a validation, reader, read, or
+    /// buffer-allocation error.
     #[inline]
     pub fn read_all(&self, path: &Path, options: ReadOptions, max_bytes: usize) -> FsResult<Vec<u8>> {
         ReadOperation::new(self).read_all(path, options, max_bytes)
