@@ -500,14 +500,21 @@ impl AsyncFileSystem {
         ))
     }
 
-    /// Asynchronously reads an entire file while enforcing a strict byte cap.
+    /// Asynchronously reads the window selected by `options`, enforcing a
+    /// strict byte cap on that window's contents.
+    ///
+    /// `options` determines which resource window is opened. The byte budget
+    /// applies to the contents of that selected window; this reads the entire
+    /// resource only when `options` selects the entire resource. An empty
+    /// selected window fits a zero-byte budget. To detect whether the selected
+    /// window exceeds `max_bytes`, the read may consume one extra sentinel byte,
+    /// but never returns it. `usize::MAX` is rejected with
+    /// `ResourceLimitExceeded` before I/O because the sentinel capacity cannot
+    /// be represented.
     ///
     /// `max_bytes` bounds returned content, not total memory use or bytes
     /// fetched by a provider. The aggregate buffer grows fallibly and may
-    /// temporarily coexist with its previous allocation. The read may consume
-    /// one extra sentinel byte to detect oversized content, but never returns
-    /// it. `usize::MAX` is rejected with `ResourceLimitExceeded` before I/O
-    /// because the sentinel capacity cannot be represented.
+    /// temporarily coexist with its previous allocation.
     ///
     /// Long aggregate reads may periodically return
     /// [`std::task::Poll::Pending`] even when the provider remains ready.
@@ -520,34 +527,42 @@ impl AsyncFileSystem {
     /// # Parameters
     ///
     /// - `path`: Logical path of the resource involved in this operation.
-    /// - `options`: Read behavior and limits for opening or consuming the
-    ///   resource.
-    /// - `max_bytes`: Maximum number of content bytes returned; one additional
-    ///   sentinel byte may be consumed to detect overflow.
+    /// - `options`: Read behavior and limits that determine the window whose
+    ///   contents are read and checked against `max_bytes`.
+    /// - `max_bytes`: Maximum number of selected-window content bytes returned;
+    ///   one additional sentinel byte may be consumed to detect overflow.
     ///
     /// # Returns
-    /// The file contents, bounded by `max_bytes`.
+    /// The complete selected-window contents when they fit within `max_bytes`.
+    /// These are the complete resource contents only when `options` selects
+    /// the entire resource.
     /// # Errors
-    /// Returns `ResourceLimitExceeded` before I/O for `usize::MAX`, or a
-    /// validation, reader, read, or buffer-allocation error.
+    /// Returns `ResourceLimitExceeded` before I/O for `usize::MAX`, or after
+    /// reading enough of the selected window to detect that its contents exceed
+    /// `max_bytes`. Also returns a validation, reader, read, or
+    /// buffer-allocation error.
     #[inline]
     pub async fn read_all(&self, path: &Path, options: ReadOptions, max_bytes: usize) -> FsResult<Vec<u8>> {
         AsyncReadOperation::new(self).read_all(path, options, max_bytes).await
     }
 
-    /// Reads a complete file and reports actual provider open/read polling.
+    /// Reads the window selected by `options` and reports provider open/read
+    /// polling.
     ///
     /// Local path, option, range, and capability validation completes before
     /// the observer is asked to allow an open. Provider `Pending` and `Ready`
     /// events describe polls of SPI open/read futures only. An opened envelope
     /// is validated after the open `Ready` event; aggregate fairness yields
-    /// do not generate events. `max_bytes` is the maximum returned-data budget.
+    /// do not generate events. `options` determines the resource window that is
+    /// opened, and `max_bytes` is checked against that window's contents. This
+    /// reads the entire resource only when `options` selects the entire
+    /// resource; an empty selected window fits a zero-byte budget.
     /// It does not bound total memory use or provider prefetching; fallible
     /// buffer growth may temporarily retain its previous allocation.
     /// The read may consume one additional sentinel byte to detect an oversized
-    /// file, but never returns that byte. `usize::MAX` is rejected before the
-    /// observer is called because its sentinel capacity cannot be represented;
-    /// this is returned as `ObservedReadError::Provider` carrying
+    /// selected window, but never returns that byte. `usize::MAX` is rejected
+    /// before the observer is called because its sentinel capacity cannot be
+    /// represented; this is returned as `ObservedReadError::Provider` carrying
     /// `ResourceLimitExceeded`.
     ///
     /// # Type Parameters
@@ -555,17 +570,22 @@ impl AsyncFileSystem {
     ///
     /// # Parameters
     /// - `path`: File to read.
-    /// - `options`: Options used to open the reader.
-    /// - `max_bytes`: Maximum returned content byte count; one additional
-    ///   sentinel byte may be consumed to detect overflow.
+    /// - `options`: Options that determine the window opened and checked
+    ///   against `max_bytes`.
+    /// - `max_bytes`: Maximum selected-window content byte count returned; one
+    ///   additional sentinel byte may be consumed to detect overflow.
     /// - `observer`: Boundary callback and provider-poll event receiver.
     ///
     /// # Returns
-    /// The complete contents when they fit within `max_bytes`.
+    /// The complete selected-window contents when they fit within `max_bytes`.
+    /// These are the complete resource contents only when `options` selects
+    /// the entire resource.
     ///
     /// # Errors
     /// Returns [`ObservedReadError::Provider`] with `ResourceLimitExceeded`
-    /// before the observer or provider is called for `usize::MAX`, or
+    /// before the observer or provider is called for `usize::MAX`. It also
+    /// carries that error when enough of the selected window has been read to
+    /// detect that its contents exceed `max_bytes`. Returns
     /// [`ObservedReadError::Stopped`] when the observer stops before a provider
     /// call. Other validation, provider, and buffer errors are also carried by
     /// [`ObservedReadError::Provider`].
