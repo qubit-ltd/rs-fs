@@ -37,9 +37,12 @@ impl<'a> CopyCancellationGuard<'a> {
     /// # Parameters
     /// - `state`: Operation lifecycle state updated on cancellation.
     /// - `writer`: Recovery-writer slot retained across provider I/O.
+    /// - `recovery`: Snapshot of copy state and progress updated on completion
+    ///   or cancellation.
     ///
     /// # Returns
-    /// An armed cancellation guard borrowing both state locations.
+    /// An armed cancellation guard borrowing the operation state, writer slot,
+    /// and recovery snapshot.
     #[must_use = "retain the cancellation guard until the copy operation finishes"]
     #[inline]
     pub(in crate::copy) fn start(

@@ -511,7 +511,11 @@ impl AsyncFileSystem {
     /// observe cancellation. It does not bound the time spent in a single
     /// provider poll or guarantee a scheduling order; cancellation cannot
     /// interrupt a provider poll already in progress. The byte cap bounds
-    /// the result size, not elapsed time.
+    /// the result size, not elapsed time. `max_bytes` is the maximum
+    /// returned-data budget. The read may consume one additional sentinel byte
+    /// to distinguish an exactly-at-limit file from an oversized file, but it
+    /// never returns that byte. `usize::MAX` is rejected before provider I/O
+    /// because its sentinel capacity cannot be represented.
     ///
     /// # Parameters
     ///
@@ -537,7 +541,11 @@ impl AsyncFileSystem {
     /// the observer is asked to allow an open. Provider `Pending` and `Ready`
     /// events describe polls of SPI open/read futures only. An opened envelope
     /// is validated after the open `Ready` event; aggregate fairness yields
-    /// do not generate events.
+    /// do not generate events. `max_bytes` is the maximum returned-data budget.
+    /// The read may consume one additional sentinel byte to detect an oversized
+    /// file, but never returns that byte. `usize::MAX` is rejected before the
+    /// observer or provider is called because its sentinel capacity cannot be
+    /// represented.
     ///
     /// # Type Parameters
     /// - `O`: Observer that controls and records provider boundaries.

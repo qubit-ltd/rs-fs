@@ -403,11 +403,12 @@ probe keeps `run.all_applicable_checks_verified()` false. Use
 release requirement. These `run` methods include execution and cleanup results;
 report-only evidence checks do not. Sync catalogs exclude async requirements.
 
-Bilingual complete guide examples match an independent Cargo fixture exactly.
-The fixture exercises local success and retained async recovery; package checks
-verify local document links. Rustdoc builds and Markdown compilation are separate
-checks. Default/all-feature tests, downstream integration, benchmarks, fuzz
-compilation and actual coverage provide distinct evidence. Coverage thresholds
+The documentation checker compares marked guide snippets with source files
+in an independent fixture. The fixture covers the core synchronous public API;
+it does not run the local adapter or async recovery. Package checks verify local
+document links. Rustdoc builds and Markdown compilation are separate checks.
+Default/all-feature tests, downstream integration, benchmarks, fuzz compilation
+and actual coverage provide distinct evidence. Coverage thresholds
 must not be lowered to hide missing behavior. A green subset is not a claim of
 full platform or repository-wide compliance.
 
@@ -448,39 +449,48 @@ bounds do not promise an identical bound on provider network prefetch.
 ## Opening failures and recovery in 0.4
 
 `open_writer`, `create_temp_file`, and `create_temp_directory` return
-`OpenFailure<R>` in both facades. `Preflight` and `ProviderOpen` failures have no
-recovery session. `OutcomeValidation` means a provider returned a session with an
-invalid identity: the error owns a `RejectedWriter`, `RejectedAsyncWriter`,
-`RejectedTempResource`, or `RejectedAsyncTempResource`. These handles expose only
-explicit abort/cleanup, never writing, commit, keep, persist, or a raw session.
-Keep the error or transfer its session with `take_recovery`; converting it into
-an ordinary `FsError` would lose recovery responsibility and is not provided.
+`OpenFailure<R>` in both facades. There are four recovery cases to distinguish:
 
-Cleanup errors and polled-future cancellation retain the session and record
-`RecoveryCleanupState::Indeterminate`; an unpolled cleanup future changes nothing.
-A confirmed cleanup records `Completed`; another cleanup returns `InvalidState`
-without provider I/O. Every successful abort confirms cleanup; `Indeterminate`
-only means target publication remains unknown. Dropping a
-rejected handle does not initiate cleanup or `cancel_on_drop`. Cleanup uses the
+1. `Preflight` means local validation rejected the request before provider I/O;
+   no provider session exists.
+2. `ProviderOpen` means opening failed before a valid envelope was returned.
+   Writer opens have no facade recovery session. Temporary-resource opens may
+   carry cleanup authority when the provider's recoverable SPI returns a
+   partial-create session; the default bridge for legacy create methods wraps
+   their error with no session.
+3. `OutcomeValidation` means the provider returned a session whose identity,
+   kind, or requested location failed facade validation. The error owns a
+   `RejectedWriter`, `RejectedAsyncWriter`, `RejectedTempResource`, or
+   `RejectedAsyncTempResource`, with explicit abort/cleanup authority only.
+4. Once recovery is retained, cleanup failure or cancellation of a polled async
+   cleanup keeps the session and records `RecoveryCleanupState::Indeterminate`;
+   an unpolled future changes nothing. Confirmed cleanup records `Completed`,
+   and another cleanup returns `InvalidState` without provider I/O.
+Cleanup state describes whether cleanup is confirmed; it does not state whether
+the target was published. Inspect the original failure and publication facts
+separately.
+
+Keep the `OpenFailure` or transfer its session with `take_recovery`; there is
+no ordinary `FsError` conversion that discards recovery responsibility. A
+rejected handle exposes no writing, commit, keep, persist, or raw session. Its
+Drop does not initiate cleanup or call `cancel_on_drop`. Cleanup must use the
 session's actual ownership, not an unvalidated diagnostic path. Public cleanup
-context contains only the configured provider and known request path; a temporary
-request without a parent has no invented path. Preserve the original failure and
-any cleanup error together.
+context uses only the configured provider and known request path; a temporary
+request without a parent has no invented path. Preserve the original failure
+and any cleanup error together. Providers remain responsible for resources
+created internally before a failed or cancelled open unless they return cleanup
+authority through the recoverable temporary-create SPI.
 
 Whole-write and copy recovery uses `WriterRecovery` / `AsyncWriterRecovery`:
 match `Opened` for a validated writer and `Rejected` for cleanup-only authority.
-Use `recovery`, `recovery_mut` where available, and `take_recovery` instead of the
-removed writer-only accessors. Synchronous `WriteAllFailure::state()` and
+Use `recovery`, `recovery_mut` where available, and `take_recovery` instead of
+the removed writer-only accessors. Synchronous `WriteAllFailure::state()` and
 `written_bytes()` capture immutable failure facts, including short writes and
 exact commit states; abort or transferring recovery never changes those facts.
 The failure's `into_parts` returns error, state, confirmed bytes, and recovery.
-A copy collision during opening can count as Skip only when the provider failed with proven
-unchanged effects and no rejected session. Invalid opened identities remain
-indeterminate failures.
-
-The core cannot retain a session a provider has not returned. Providers remain
-responsible for resources created internally during failed or cancelled opening.
-
+A copy collision during opening can count as Skip only when the provider failed
+with proven unchanged effects and no rejected session. Invalid opened identities
+remain indeterminate failures.
 ## Read windows and allocation limits
 
 `ReadOptions::validate()` rejects explicit offset + length overflow as
