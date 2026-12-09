@@ -22,11 +22,20 @@ use crate::path::Path;
 use crate::spi::AsyncTempResourceSpi;
 use crate::spi::SpiFuture;
 
-/// Isolated cleanup ownership after a provider returned an invalid identity.
+/// Isolated cleanup ownership for a rejected temporary-resource session.
+///
+/// The facade returns this handle when an opened temporary session fails
+/// identity, kind, or requested-location validation. Temporary creation may
+/// also retain it after a provider-open failure when the provider's recoverable
+/// SPI returns a partial-create session. The default bridge for legacy create
+/// methods preserves those methods but cannot supply a partial-create session;
+/// providers that can fail after creating a resource must override the
+/// recoverable method to return cleanup authority.
 ///
 /// This handle cannot write or publish. Cleanup acts only on resources owned by
-/// its session, never on a diagnostic path. Drop performs no explicit cleanup
-/// or cancellation hook; retain this handle until cleanup is confirmed.
+/// its session, never on a diagnostic path. Explicit cleanup is the caller's
+/// responsibility. Drop performs no cleanup or cancellation hook; retain this
+/// handle until cleanup is confirmed.
 ///
 /// # Examples
 ///
@@ -84,7 +93,8 @@ impl RejectedAsyncTempResource {
     /// Explicitly cleans resources actually owned by this isolated session.
     ///
     /// A failed attempt retains the session for explicit retry or
-    /// reconciliation. No work occurs until polled. Dropping a polled,
+    /// reconciliation. Cleanup responsibility remains with the caller. No
+    /// work occurs until polled. Dropping a polled,
     /// unfinished future records Indeterminate; dropping an unpolled future
     /// leaves the state unchanged.
     ///

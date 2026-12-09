@@ -286,8 +286,9 @@ Provider 报告本次尝试的 publication，门面则保留整个生命周期�
 必须有证据，使用 `run.assert_satisfied_with(&[check_id])` 显式要求。这些 `run` 方法
 包含执行与清理结果；仅报告证据的检查不包含它们。同步目录不登记异步要求。
 
-双语指南中的完整示例与独立 Cargo fixture 精确匹配。fixture 验证本地成功流程和异步恢复
-所有权，源包检查验证文档相对链接。Rustdoc 构建与 Markdown 编译分别验收。默认／全 feature
+文档检查器将指南中的标记代码片段与独立 fixture 源文件逐字比对。该 fixture 覆盖 core
+同步公开 API；它不运行 local adapter，也不验证异步恢复。源包检查验证本地文档链接。
+Rustdoc 构建与 Markdown 编译分别验收。默认／全 feature
 测试、下游集成、benchmark、fuzz 编译和实际覆盖率提供不同证据。不能降低覆盖率门槛掩盖
 行为缺口；部分检查通过不等于全部平台或全仓库合规。
 

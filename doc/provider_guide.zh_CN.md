@@ -438,23 +438,29 @@ Conditional 或不支持范围读取的 provider 仍可顺序读取前缀。Best
 保留原请求；Required checksum 会返回 `RequirementNotMet`，因为仅读取前缀不能确认
 完整校验。需要该保证时使用完整的 `read_all`。返回和消费上限不等于网络预取量保证。
 
-## 12. 0.3 的打开失败与恢复协议
+## 12. 0.4 的打开失败与恢复协议
 
 同步、异步门面的 `open_writer`、`create_temp_file` 和 `create_temp_directory`
-均返回 `OpenFailure<R>`。`Preflight` 和 `ProviderOpen` 阶段没有可交回的会话；
-`OutcomeValidation` 表示 provider 已返回会话，但身份校验失败。此时错误持有
-`RejectedWriter`、`RejectedAsyncWriter`、`RejectedTempResource` 或
-`RejectedAsyncTempResource`，仅允许显式 abort/cleanup，不提供写入、commit、keep、
-persist 或原始 session。应用应保留错误，或用 `take_recovery` 接管会话；库不提供会
-丢失恢复责任的普通 `FsError` 转换。
+均返回 `OpenFailure<R>`。恢复时应区分四种情形：
 
-清理失败或已轮询的清理 future 被取消后，会话仍保留，清理状态变为
-`RecoveryCleanupState::Indeterminate`；丢弃未轮询的 future 不改变状态。
-确认清理完成后状态为 `Completed`，再次清理只返回 `InvalidState`，不调用 provider。
-任意成功的 abort 都确认清理完成；`Indeterminate` 只表示目标发布状态未知。隔离句柄的 Drop 不启动清理，也不调用
-`cancel_on_drop`。清理必须依据 session 实际拥有的资源，不能依据未校验的诊断路径。
-公开清理错误只使用已配置的 provider 和已知请求路径；没有 parent 的临时请求不伪造路径。
-主失败和清理错误应同时保留。
+1. `Preflight` 表示本地校验在 provider I/O 前拒绝请求，没有 provider session。
+2. `ProviderOpen` 表示打开失败，且没有返回有效 envelope。writer 打开失败时没有门面恢复
+   session。临时资源打开可通过 provider 的 recoverable SPI 返回部分创建资源的清理 session；
+   兼容旧 create 方法的默认桥接只包装错误，不会提供 session。
+3. `OutcomeValidation` 表示 provider 已返回 session，但其身份、资源 kind 或请求位置未通过门面校验。
+   错误会持有 `RejectedWriter`、`RejectedAsyncWriter`、`RejectedTempResource` 或
+   `RejectedAsyncTempResource`，仅有显式 abort/cleanup 权限。
+4. 已保留恢复 session 后，清理失败或已轮询的异步清理 future 被取消，会保留 session 并记录
+   `RecoveryCleanupState::Indeterminate`；丢弃未轮询的 future 不改变状态。确认清理后记录
+   `Completed`，再次清理返回 `InvalidState`，不再调用 provider。清理状态与目标发布事实相互独立。
+
+应用应保留 `OpenFailure`，或用 `take_recovery` 接管 session；库不提供会丢失恢复责任的普通
+`FsError` 转换。Rejected handle 不提供写入、commit、keep、persist 或原始 session；Drop 不启动
+清理，也不调用 `cancel_on_drop`。清理必须依据 session 实际拥有的资源，不能依据未校验的诊断路径。
+公开清理错误只使用已配置的 provider 和已知请求路径；没有 parent 的临时请求不伪造路径。主失败和清理错误
+应同时保留。除非 provider 通过 recoverable temporary-create SPI 交回清理权限，否则打开失败或取消前在
+provider 内部创建的资源仍由 provider 负责保留和回收。
+
 
 设置 `TempOptions::parent()` 时，应在该请求位置下返回临时资源：层级路径按组件判断严格后代，
 ObjectKey 按原始文本前缀判断。provider 可以把相对层级 parent 投影为绝对逻辑路径，但必须保留完全相同的
@@ -479,10 +485,6 @@ provider 无需新增 SPI 方法或 abort outcome。`WriteAbortOutcome` 仍只�
 失败则采用其类型化 `WriteFailureState`。只有明确证明未发布时才能报告 `Unchanged`。保留恢复 writer，
 以便显式清理或核查。后续结果不会改写原始复制失败的状态和统计快照，调用方须分别处理；不能仅因尚未
 执行 commit 就重试。
-
-provider 尚未交回的会话无法由核心接管。打开失败或取消之前在 provider 内部创建的资源，
-仍由 provider 负责保留和回收。
-
 ## 13. 读取窗口与分配上限
 
 `ReadOptions::validate()` 在能力检查、前缀优化和 provider I/O 之前拒绝显式

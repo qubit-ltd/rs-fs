@@ -789,8 +789,11 @@ impl FileSystem {
 
     /// Reads one file into memory up to `max_bytes` after opening a reader.
     ///
-    /// The byte cap applies to bytes actually read, even when opened metadata
-    /// overestimates the resource length.
+    /// `max_bytes` is the maximum returned-data budget. The read may consume
+    /// one additional sentinel byte to distinguish an exactly-at-limit file
+    /// from an oversized file, but it never returns that byte. `usize::MAX` is
+    /// rejected before provider I/O because its sentinel capacity cannot be
+    /// represented.
     ///
     /// # Parameters
     /// - `path`: Logical file path to read.
