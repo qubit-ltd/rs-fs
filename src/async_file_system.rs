@@ -507,8 +507,8 @@ impl AsyncFileSystem {
     /// applies to the contents of that selected window; this reads the entire
     /// resource only when `options` selects the entire resource. An empty
     /// selected window fits a zero-byte budget. To detect whether the selected
-    /// window exceeds `max_bytes`, the read may consume one extra sentinel byte,
-    /// but never returns it. `usize::MAX` is rejected with
+    /// window exceeds `max_bytes`, the read may consume one extra sentinel
+    /// byte, but never returns it. `usize::MAX` is rejected with
     /// `ResourceLimitExceeded` before I/O because the sentinel capacity cannot
     /// be represented.
     ///
