@@ -64,7 +64,7 @@
     },
     ".infra/ci/cargo-matrix.json": {
       "executable": false,
-      "sha256": "adc0973292e2ae3115d7939ea737eb72207115100defac930f5b673024a3e1a7"
+      "sha256": "c7fa01cce5147b288c63f2274346eef972c1352b4d28ff6419881b4c05c25343"
     },
     ".infra/dependency/policy.toml": {
       "executable": false,
