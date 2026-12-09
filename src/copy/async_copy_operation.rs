@@ -397,6 +397,17 @@ fn stream_copy_fallback<'a>(
                 target,
             ));
         }
+        let metadata = reader.info().metadata().unwrap_or(&metadata);
+        if let Err(error) = plan.validate_metadata(metadata) {
+            return Err(filesystem.contextual_copy_failure(
+                error,
+                CopyFailureState::Unchanged,
+                CopyStats::default(),
+                source,
+                target,
+            ));
+        }
+        let kind = metadata.kind().clone();
         let writer_options = plan.writer_options();
         match filesystem.open_writer(target, writer_options).await {
             Ok(writer) => *writer_slot = Some(AsyncWriterRecovery::Opened(Box::new(writer))),
@@ -450,7 +461,7 @@ fn stream_copy_fallback<'a>(
             writer_slot,
             &plan,
             deadline,
-            metadata.kind(),
+            &kind,
             bytes,
         )
         .await

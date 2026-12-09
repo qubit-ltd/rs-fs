@@ -244,6 +244,10 @@ impl<'a> CopyOperation<'a> {
         if let Some(error) = self.deadline_error() {
             return Err(self.failure(error, CopyFailureState::Unchanged, CopyStats::default(), None));
         }
+        let metadata = reader.info().metadata().unwrap_or(&metadata);
+        plan.validate_metadata(metadata)
+            .map_err(|error| self.failure(error, CopyFailureState::Unchanged, CopyStats::default(), None))?;
+        let kind = metadata.kind().clone();
         let writer_options = plan.writer_options();
         let mut writer = match self.filesystem.open_writer(self.target, writer_options) {
             Ok(writer) => writer,
@@ -289,7 +293,7 @@ impl<'a> CopyOperation<'a> {
             Ok(bytes) => bytes,
             Err(error) => return Err(self.opened_writer_failure(error, writer)),
         };
-        self.finish_stream_copy(writer, &plan, metadata.kind(), bytes)
+        self.finish_stream_copy(writer, &plan, &kind, bytes)
     }
 
     /// Copies source bytes into an already-open destination writer.
