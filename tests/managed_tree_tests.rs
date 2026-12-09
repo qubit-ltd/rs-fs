@@ -728,7 +728,8 @@ fn test_required_unsupported_publish_request_is_rejected_before_provider_prepare
 fn test_publication_releases_cleanup_only_after_consistent_success() {
     let cleanups = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&cleanups);
-    run_staged!(
+    let observed_cleanups = Arc::clone(&cleanups);
+    let settlement = run_staged!(
         staged,
         "/stage",
         TreeValidationOptions::default(),
@@ -752,7 +753,7 @@ fn test_publication_releases_cleanup_only_after_consistent_success() {
                 durable: false,
             };
             assert!(staged.publication_succeeded(&partial, &required).is_err());
-            assert_eq!(cleanups.load(Ordering::SeqCst), 0);
+            assert_eq!(observed_cleanups.load(Ordering::SeqCst), 0);
 
             let complete = TreePublishOutcome {
                 entries_published: 1,
@@ -762,7 +763,43 @@ fn test_publication_releases_cleanup_only_after_consistent_success() {
                 durable: true,
             };
             assert!(staged.publication_succeeded(&complete, &required).is_ok());
-            assert_eq!(cleanups.load(Ordering::SeqCst), 0);
+            assert_eq!(observed_cleanups.load(Ordering::SeqCst), 0);
         }
     );
+    assert!(settlement.all_released());
+    assert_eq!(cleanups.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn test_unsuccessful_publication_releases_staged_resource_during_settlement() {
+    let cleanups = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&cleanups);
+    let settlement = run_staged!(
+        staged,
+        "/stage",
+        TreeValidationOptions::default(),
+        move || {
+            let counted = Arc::clone(&counted);
+            Box::pin(async move {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+        },
+        {
+            let required = TreePublishOptions {
+                atomicity: AtomicityRequirement::Required,
+                durability: DurabilityRequirement::Required,
+            };
+            let partial = TreePublishOutcome {
+                entries_published: 1,
+                content_bytes: 1,
+                atomicity: AchievedAtomicity::NonAtomic,
+                method: PublicationMethod::ServerSideCopy,
+                durable: false,
+            };
+            assert!(staged.publication_succeeded(&partial, &required).is_err());
+        }
+    );
+    assert!(settlement.all_released());
+    assert_eq!(cleanups.load(Ordering::SeqCst), 1);
 }
