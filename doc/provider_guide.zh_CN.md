@@ -35,7 +35,8 @@ Capability 有 `Conditional` 和 `Guaranteed` 两种支持强度。`Conditional`
 
 ## 5. 一个完整的最小 provider
 
-下面的 provider 暴露一个只读健康资源。这段完整代码由文档 fixture 编译验证。它只实现已声明的
+下面的 provider 暴露一个只读健康资源。文档检查器会将此片段与已入库的示例源文件比对；这种文本
+比对不会编译或运行代码。它只实现已声明的
 顺序 `OpenReader` operation；随机读取仍是可选能力，SPI 默认方法返回 `UnsupportedOperation`。
 
 <!-- example: provider-minimal -->
@@ -216,7 +217,7 @@ pub fn read_health() -> FsResult<Vec<u8>> {
 
 ### 最小异步 provider
 
-这个只提供 metadata 的示例展示与运行时无关的 `AsyncFileSystemSpi` 边界。它只声明 `Stat`；返回的 boxed future 在被轮询前不执行 provider 工作。它没有实现可选的随机读取 operation。文档 fixture 会编译并执行这段完整代码。
+这个只提供 metadata 的示例展示与运行时无关的 `AsyncFileSystemSpi` 边界。它只声明 `Stat`；返回的 boxed future 在被轮询前不执行 provider 工作。它没有实现可选的随机读取 operation。文档检查器会将此片段与已入库的示例源文件比对；这种文本比对不会编译或运行代码。
 
 <!-- example: provider-minimal-async -->
 ```rust
@@ -543,6 +544,9 @@ provider 实际 SPI 配置实现，不能从 `Read` 或 `RangeRead` 推断。fix
 - 只添加已经实现且有理由的 operation 和 capability 强度。
 - 运行共享 testkit 契约套件及 provider 专属恢复测试。
 - 运行 `cargo test --locked --all-features`、doctest、clippy、rustdoc 和文档校验器。
+- 文档检查器会将指南片段作为文本与 `tests/fixtures/documentation_examples/src` 下已入库源文件比对；
+  不会编译或运行这些示例。独立的 `tests/fixtures/core_consumer` Cargo 测试覆盖同步 core API；
+  Rustdoc 与可执行示例集成分别提供独立证据。
 - 审查发布、清理、取消和错误状态的行为。
 
 ## 复制与持久化结果

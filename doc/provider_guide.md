@@ -43,8 +43,9 @@ and the facade rejects inconsistent declarations before use.
 
 ## 5. A complete minimal provider
 
-The following provider exposes one read-only health resource. This exact code
-is compiled by the documentation fixture. It intentionally implements only
+The following provider exposes one read-only health resource. The documentation
+checker compares this snippet with its checked-in example source; that text
+comparison does not compile or run it. It intentionally implements only
 the declared sequential `OpenReader` operation; random access remains optional
 and the SPI default reports `UnsupportedOperation`.
 
@@ -226,7 +227,7 @@ pub fn read_health() -> FsResult<Vec<u8>> {
 
 ### Minimal asynchronous provider
 
-This metadata-only provider shows the runtime-neutral `AsyncFileSystemSpi` boundary. It advertises only `Stat`; the boxed future does not perform provider work until polled. It does not implement the optional random-access operation. The documentation fixture compiles and executes this exact example.
+This metadata-only provider shows the runtime-neutral `AsyncFileSystemSpi` boundary. It advertises only `Stat`; the boxed future does not perform provider work until polled. It does not implement the optional random-access operation. The documentation checker compares this snippet with its checked-in example source; that text comparison does not compile or run it.
 
 <!-- example: provider-minimal-async -->
 ```rust
@@ -637,6 +638,11 @@ facade's unsupported-operation behavior.
 - Run the shared testkit contract suite and provider-specific recovery tests.
 - Run `cargo test --locked --all-features`, doctests, clippy, rustdoc, and the
   documentation checker.
+- The documentation checker compares guide snippets as text with checked-in
+  sources under `tests/fixtures/documentation_examples/src`; it does not compile
+  or run them. The separate `tests/fixtures/core_consumer` Cargo test covers the
+  synchronous core API. Rustdoc and executable example integration provide
+  separate evidence.
 - Review publication, cleanup, cancellation, and error-state behavior.
 
 ## Copy and persistence outcomes

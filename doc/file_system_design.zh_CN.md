@@ -292,10 +292,11 @@ Provider 报告本次尝试的 publication，门面则保留整个生命周期�
 必须有证据，使用 `run.assert_satisfied_with(&[check_id])` 显式要求。这些 `run` 方法
 包含执行与清理结果；仅报告证据的检查不包含它们。同步目录不登记异步要求。
 
-文档检查器将指南中的标记代码片段与独立 fixture 源文件逐字比对。该 fixture 覆盖 core
-同步公开 API；它不运行 local adapter，也不验证异步恢复。源包检查验证本地文档链接。
-Rustdoc 构建与 Markdown 编译分别验收。默认／全 feature
-测试、下游集成、benchmark、fuzz 编译和实际覆盖率提供不同证据。不能降低覆盖率门槛掩盖
+文档检查器会将指南中的标记代码片段作为文本与 `tests/fixtures/documentation_examples/src` 下
+已入库的示例源文件比对；它不会编译或运行这些示例。独立的 `tests/fixtures/core_consumer` 包是对
+core 同步公开 API 的 Cargo 测试。两项检查都不运行 local adapter，也不验证异步恢复。Rustdoc 构建、
+可执行示例集成和包内链接检查分别提供独立证据。默认／全 feature 测试、下游集成、benchmark、
+fuzz 编译和实际覆盖率也提供其他证据。不能降低覆盖率门槛掩盖
 行为缺口；部分检查通过不等于全部平台或全仓库合规。
 
 维护范围集中在策略／生命周期辅助逻辑和已声明的公共契约。恢复改造不引入通用操作引擎、

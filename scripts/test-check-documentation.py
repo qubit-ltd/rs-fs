@@ -58,6 +58,11 @@ class RedactDependencyDescriptionTests(unittest.TestCase):
     def test_correct_bilingual_text_uses_core_manifest_series_string_form(self):
         self.check_with('`rs-redact` (`qubit-redact` ^0.11)', '`rs-redact`（`qubit-redact` `^0.11`）', '^0.11')
 
+    def test_correct_requirement_accepts_sentence_punctuation_and_inline_code_closure(self):
+        self.check_with('`rs-redact` (`qubit-redact` ^0.11).', '`rs-redact`（`qubit-redact` `^0.11`）。', '^0.11')
+        self.check_with('`rs-redact` (`qubit-redact` `^0.11`)', '`rs-redact`（`qubit-redact` `^0.11`）', '^0.11')
+        self.check_with('rs-redact uses qubit-redact "^0.11".', 'rs-redact 使用 qubit-redact ["^0.11"]。', '^0.11')
+
     def test_correct_bilingual_text_uses_core_manifest_series_table_form(self):
         self.check_with('`rs-redact` (`qubit-redact` ^0.12)', '`rs-redact`（`qubit-redact` `^0.12`）', '^0.12', table=True)
 
@@ -76,6 +81,14 @@ class RedactDependencyDescriptionTests(unittest.TestCase):
     def test_chinese_wrong_version_fails(self):
         with self.assertRaises(AssertionError):
             self.check_with('`rs-redact` (`qubit-redact` ^0.11)', '`rs-redact`（`qubit-redact` `^0.10`）', '^0.11')
+
+    def test_english_patch_version_prefix_fails(self):
+        with self.assertRaises(AssertionError):
+            self.check_with('`rs-redact` (`qubit-redact` ^0.11.2)', '`rs-redact`（`qubit-redact` `^0.11`）', '^0.11')
+
+    def test_chinese_patch_version_prefix_fails(self):
+        with self.assertRaises(AssertionError):
+            self.check_with('`rs-redact` (`qubit-redact` ^0.11)', '`rs-redact`（`qubit-redact` `^0.11.2`）', '^0.11')
 
 
 class QuickStartDependencyMarkerTests(unittest.TestCase):

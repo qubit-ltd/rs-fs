@@ -51,8 +51,10 @@ checked = "2026-11-24"
 本地临时目录，写入报告，再以 1 KiB 上限读取，输出 `report ready`。退出时清理临时目录。此直接调用示例展示
 非托管兼容 API。文中引用的 `qubit-fs-local` 版本未被声明为实现了 0.4 SPI；集成使用时应选择为 0.4 构建的 provider。
 
-快速开始程序以 `qubit-fs-local` 展示集成方式，并作为文档源码维护。下面的自动化 core consumer
-fixture 只依赖 `qubit-fs`，测试同步核心公开类型；它不会运行本机 adapter 示例，也不覆盖异步恢复。
+快速开始程序以 `qubit-fs-local` 展示集成方式，源码维护在
+`tests/fixtures/documentation_examples/src`。文档检查器会将双语片段与这些已入库源文件作文本比对；
+这种比对不会编译或运行示例。独立的 `tests/fixtures/core_consumer` Cargo 测试只依赖 `qubit-fs`，
+验证同步核心公开类型；它不会运行本机 adapter 示例，也不覆盖异步恢复。
 
 <!-- example: quick-start -->
 ```rust
@@ -164,15 +166,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 测试
 
-统一的文档检查入口会比对双语示例文本、版本和包内相对链接，然后编译并测试只使用
-`qubit-fs` 同步公开类型的自维护 consumer。它不会运行快速开始中的本机 adapter 示例，也不测试异步恢复。
-CI 不会 checkout 或运行下游项目。在 `rs-fs` 根目录运行：
+统一的文档检查入口会将双语示例文本与已入库示例源文件比对，检查版本和包内相对链接，然后运行
+独立的 `tests/fixtures/core_consumer` 同步 Cargo 测试。Rustdoc 构建与可执行示例集成分别提供其他证据。
+此入口不会运行快速开始中的本机 adapter 示例，也不测试异步恢复。CI 不会 checkout 或运行下游项目。
+在 `rs-fs` 根目录运行：
 
 ```bash
 bash scripts/check-documentation-examples.sh
 ```
 
-workflow 从本仓库 checkout 检查文档 checker 和 core consumer fixture。若要使用兼容的本机 adapter
+workflow 从本仓库 checkout 检查文档 checker 并运行 core consumer 测试。若要使用兼容的本机 adapter
 运行快速开始示例，可自行创建以下可选同级布局，并在自己的应用项目中运行：
 
 <!-- source-layout -->

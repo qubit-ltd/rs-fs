@@ -61,10 +61,13 @@ shows the non-managed compatibility API. The referenced `qubit-fs-local` release
 is not asserted to implement the 0.4 SPI; use a provider built for 0.4 before
 using the snippet as an integration example.
 
-The Quick Start program demonstrates integration with `qubit-fs-local`; it is
-maintained as documentation source. The automated core consumer fixture below depends only on `qubit-fs` and tests
-synchronous public core types. It does not run the local adapter example or
-exercise asynchronous recovery.
+The Quick Start program demonstrates integration with `qubit-fs-local`; its
+source is maintained under `tests/fixtures/documentation_examples/src`. The
+documentation checker compares the bilingual snippets with those checked-in
+sources as text; this comparison does not compile or run the examples. The
+separate automated `tests/fixtures/core_consumer` Cargo test depends only on
+`qubit-fs` and exercises synchronous public core types. It does not run the
+local adapter example or exercise asynchronous recovery.
 
 <!-- example: quick-start -->
 ```rust
@@ -192,19 +195,20 @@ for URI redaction.
 
 ## Testing
 
-The documentation entry point checks bilingual example text, versions, and
-package-relative links, then compiles and tests a self-maintained consumer of
-synchronous public types from `qubit-fs`. It does not run the Quick Start local
-adapter example or test asynchronous recovery. CI does not check out or run
-downstream projects.
+The documentation entry point compares bilingual example text with checked-in
+example sources, checks versions and package-relative links, then runs the
+independent `tests/fixtures/core_consumer` synchronous Cargo test. Rustdoc builds
+and executable example integration provide separate evidence. This entry point
+does not run the Quick Start local adapter example or test asynchronous
+recovery. CI does not check out or run downstream projects.
 From the `rs-fs` root, run:
 
 ```bash
 bash scripts/check-documentation-examples.sh
 ```
 
-The workflow checks the documentation checker and core consumer fixture from
-this repository checkout. To run the Quick Start example with a compatible
+The workflow checks the documentation checker and core consumer test from this
+repository checkout. To run the Quick Start example with a compatible
 local adapter, create this optional sibling layout and run it in your own
 application project:
 

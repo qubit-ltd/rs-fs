@@ -144,7 +144,11 @@ def check_redact_dependency_description(root=ROOT):
     version = re.search(r'(?<![0-9])([0-9]+)\.([0-9]+)', requirement)
     assert version, f'Cargo.toml: cannot derive qubit-redact version series from {requirement!r}'
     requirement_text = re.escape(requirement)
-    description = re.compile(r'rs-redact.{0,100}qubit-redact.{0,40}' + requirement_text + r'(?![0-9])', re.S)
+    description = re.compile(
+        r'rs-redact.{0,100}qubit-redact.{0,40}' + requirement_text
+        + r'(?![0-9A-Za-z_+-]|\.[0-9])',
+        re.S,
+    )
     for relative in ('README.md', 'README.zh_CN.md'):
         content = (root / relative).read_text(encoding='utf-8')
         assert description.search(content), (
@@ -305,4 +309,4 @@ if __name__ == '__main__':
     check_documentation_checkout_scope()
     check_examples()
     check_package_links()
-    print('Bilingual examples match compiled sources; package links resolve.')
+    print('Bilingual examples match checked-in example sources; package links resolve.')

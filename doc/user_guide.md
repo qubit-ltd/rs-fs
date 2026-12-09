@@ -1261,8 +1261,12 @@ releases the old one. Publication removes registrations under the lock and
 wakes them after unlocking. Live registrations therefore track active waiting
 futures rather than poll count.
 
-The documentation fixture validates the source-only sibling layout. It does
-not establish compatibility with packages installed from crates.io.
+The independent `tests/fixtures/core_consumer` Cargo test exercises the
+synchronous public API through a source-only sibling dependency. The
+documentation checker only compares guide snippets with checked-in example
+sources as text. Rustdoc builds and executable example integration provide
+separate evidence; none of these checks establishes compatibility with a
+package installed from crates.io.
 
 The migration breaks the provider SPI deliberately. Providers add the
 `ManagedFsReadSpi`, `ManagedFsMutationSpi`, and `ManagedFsTreeSpi` preparation

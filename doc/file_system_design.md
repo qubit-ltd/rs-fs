@@ -415,13 +415,16 @@ probe keeps `run.all_applicable_checks_verified()` false. Use
 release requirement. These `run` methods include execution and cleanup results;
 report-only evidence checks do not. Sync catalogs exclude async requirements.
 
-The documentation checker compares marked guide snippets with source files
-in an independent fixture. The fixture covers the core synchronous public API;
-it does not run the local adapter or async recovery. Package checks verify local
-document links. Rustdoc builds and Markdown compilation are separate checks.
-Default/all-feature tests, downstream integration, benchmarks, fuzz compilation
-and actual coverage provide distinct evidence. Coverage thresholds
-must not be lowered to hide missing behavior. A green subset is not a claim of
+The documentation checker compares marked guide snippets as text with the
+checked-in sources under `tests/fixtures/documentation_examples/src`; it does
+not compile or run those examples. The separate `tests/fixtures/core_consumer`
+package is an independent synchronous Cargo test of the core public API. Neither
+check runs the local adapter or verifies async recovery. Rustdoc builds,
+executable example integration, and package link checks provide separate
+evidence. Default/all-feature tests, downstream integration, benchmarks, fuzz
+compilation and actual coverage provide other evidence.
+Coverage thresholds must not be lowered to hide missing behavior. A green
+subset is not a claim of
 full platform or repository-wide compliance.
 
 The maintenance boundary is targeted policy/lifecycle helpers and documented

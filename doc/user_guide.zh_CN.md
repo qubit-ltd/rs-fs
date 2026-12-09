@@ -1083,7 +1083,9 @@ reservation 是唯一发布者；状态事实通过 `reservation.publish(FsEffec
 `Ready` 时注销，替换 waker 会释放旧 waker。发布在锁内移除注册，并在解锁后唤醒。因此，存活注册数随当前等待
 future 变化，而不随 poll 次数累积。
 
-文档 fixture 验证同级源码布局，不代表从 crates.io 安装的发布包兼容。
+独立的 `tests/fixtures/core_consumer` Cargo 测试通过同级源码依赖验证同步公开 API。文档检查器只会将
+指南片段与已入库示例源文件作文本比对。Rustdoc 构建与可执行示例集成分别提供独立证据；这些检查都不能
+证明从 crates.io 安装的发布包兼容。
 
 ## 延伸阅读
 
