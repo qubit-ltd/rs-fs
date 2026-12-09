@@ -562,10 +562,7 @@ impl FileSystemSpi for AtomicRouteProbe {
 
     fn stat(&self, request: StatRequest<'_>) -> FsResult<StatResponse> {
         self.calls.lock().expect("calls lock").push("stat");
-        Ok(StatResponse::new(
-            request.path().clone(),
-            self.stat_metadata.clone(),
-        ))
+        Ok(StatResponse::new(request.path().clone(), self.stat_metadata.clone()))
     }
 
     fn open_reader(&self, request: OpenReaderRequest<'_>) -> FsResult<OpenedReader> {

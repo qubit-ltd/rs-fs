@@ -454,17 +454,8 @@ fn stream_copy_fallback<'a>(
             .expect("writer is retained before transfer");
         let bytes =
             super::internal::transfer_stream(filesystem, source, target, &mut reader, writer, &plan, deadline).await?;
-        super::internal::finish_stream_copy(
-            filesystem,
-            source,
-            target,
-            writer_slot,
-            &plan,
-            deadline,
-            &kind,
-            bytes,
-        )
-        .await
+        super::internal::finish_stream_copy(filesystem, source, target, writer_slot, &plan, deadline, &kind, bytes)
+            .await
     })
 }
 
