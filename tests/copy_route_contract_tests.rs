@@ -511,6 +511,8 @@ struct AtomicRouteProbe {
     commit_atomicity: AchievedAtomicity,
     with_copy_atomic_capability: bool,
     with_writer_atomic_capability: bool,
+    stat_metadata: FileMetadata,
+    opened_metadata: Option<FileMetadata>,
 }
 
 /// Bundles the filesystem and shared observations from an atomic route fixture.
@@ -562,7 +564,7 @@ impl FileSystemSpi for AtomicRouteProbe {
         self.calls.lock().expect("calls lock").push("stat");
         Ok(StatResponse::new(
             request.path().clone(),
-            FileMetadata::new(FileKind::File).with_len(Some(ATOMIC_PAYLOAD.len() as u64)),
+            self.stat_metadata.clone(),
         ))
     }
 
@@ -571,8 +573,11 @@ impl FileSystemSpi for AtomicRouteProbe {
         let info = OpenedFileInfo::new(
             FileSystemId::new("atomic-copy-route-test").expect("test id"),
             request.path().clone(),
-        )
-        .with_metadata(FileMetadata::new(FileKind::File).with_len(Some(ATOMIC_PAYLOAD.len() as u64)));
+        );
+        let info = match self.opened_metadata.clone() {
+            Some(metadata) => info.with_metadata(metadata),
+            None => info,
+        };
         Ok(OpenedReader::new(
             info,
             Box::new(std::io::Cursor::new(ATOMIC_PAYLOAD.to_vec())),
@@ -649,6 +654,22 @@ fn atomic_route_filesystem(
     with_copy_atomic_capability: bool,
     with_writer_atomic_capability: bool,
 ) -> AtomicRouteHandles {
+    atomic_route_filesystem_with_metadata(
+        commit_atomicity,
+        with_copy_atomic_capability,
+        with_writer_atomic_capability,
+        FileMetadata::new(FileKind::File).with_len(Some(ATOMIC_PAYLOAD.len() as u64)),
+        Some(FileMetadata::new(FileKind::File).with_len(Some(ATOMIC_PAYLOAD.len() as u64))),
+    )
+}
+
+fn atomic_route_filesystem_with_metadata(
+    commit_atomicity: AchievedAtomicity,
+    with_copy_atomic_capability: bool,
+    with_writer_atomic_capability: bool,
+    stat_metadata: FileMetadata,
+    opened_metadata: Option<FileMetadata>,
+) -> AtomicRouteHandles {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let payload = Arc::new(Mutex::new(Vec::new()));
     let writer_options = Arc::new(Mutex::new(Vec::new()));
@@ -659,9 +680,79 @@ fn atomic_route_filesystem(
         commit_atomicity,
         with_copy_atomic_capability,
         with_writer_atomic_capability,
+        stat_metadata,
+        opened_metadata,
     })
     .expect("valid atomic-copy facade");
     (filesystem, calls, payload, writer_options)
+}
+
+#[test]
+fn test_sync_stream_copy_validates_opened_source_metadata_before_opening_writer() {
+    let invalid_metadata = [
+        (
+            FileMetadata::new(FileKind::Directory),
+            CopyOptions::file(),
+            FsErrorKind::InvalidOptions,
+        ),
+        (
+            FileMetadata::new(FileKind::File).with_len(Some(ATOMIC_PAYLOAD.len() as u64)),
+            CopyOptions::file().with_max_bytes(Some(1)),
+            FsErrorKind::ResourceLimitExceeded,
+        ),
+    ];
+    for (opened_metadata, options, expected_kind) in invalid_metadata {
+        let (filesystem, calls, _, _) = atomic_route_filesystem_with_metadata(
+            AchievedAtomicity::Atomic,
+            true,
+            true,
+            FileMetadata::new(FileKind::File),
+            Some(opened_metadata),
+        );
+        let failure = filesystem
+            .copy(&path("/source"), &path("/target"), options)
+            .expect_err("invalid opened metadata must be rejected");
+        assert_eq!(expected_kind, failure.error().kind());
+        assert_eq!(CopyFailureState::Unchanged, failure.state());
+        assert_eq!(CopyStats::default(), *failure.partial_stats());
+        assert!(failure.recovery().is_none());
+        let calls = calls.lock().expect("calls lock");
+        assert!(calls.contains(&"open_reader"));
+        assert!(!calls.contains(&"open_writer"));
+    }
+}
+
+#[test]
+fn test_sync_stream_copy_counts_kind_from_opened_source_metadata() {
+    let (filesystem, _, _, _) = atomic_route_filesystem_with_metadata(
+        AchievedAtomicity::Atomic,
+        true,
+        true,
+        FileMetadata::new(FileKind::File),
+        Some(FileMetadata::new(FileKind::Object).with_len(Some(ATOMIC_PAYLOAD.len() as u64))),
+    );
+    let outcome = filesystem
+        .copy(&path("/source"), &path("/target"), CopyOptions::file())
+        .expect("opened object metadata is supported");
+    assert_eq!(0, outcome.stats().files);
+    assert_eq!(1, outcome.stats().objects);
+    assert_eq!(ATOMIC_PAYLOAD.len() as u64, outcome.stats().bytes);
+}
+
+#[test]
+fn test_sync_stream_copy_uses_stat_metadata_when_opened_metadata_is_absent() {
+    let (filesystem, _, _, _) = atomic_route_filesystem_with_metadata(
+        AchievedAtomicity::Atomic,
+        true,
+        true,
+        FileMetadata::new(FileKind::File).with_len(Some(ATOMIC_PAYLOAD.len() as u64)),
+        None,
+    );
+    let outcome = filesystem
+        .copy(&path("/source"), &path("/target"), CopyOptions::file())
+        .expect("stat metadata remains the fallback");
+    assert_eq!(1, outcome.stats().files);
+    assert_eq!(0, outcome.stats().objects);
 }
 
 #[test]
@@ -784,6 +875,8 @@ struct AsyncAtomicRouteProbe {
     commit_atomicity: AchievedAtomicity,
     with_copy_atomic_capability: bool,
     with_writer_atomic_capability: bool,
+    stat_metadata: FileMetadata,
+    opened_metadata: Option<FileMetadata>,
 }
 
 /// Bundles the async filesystem and observations for atomic route tests.
@@ -837,12 +930,8 @@ impl AsyncFileSystemSpi for AsyncAtomicRouteProbe {
     fn stat<'a>(&'a self, request: StatRequest<'a>) -> SpiFuture<'a, FsResult<StatResponse>> {
         self.calls.lock().expect("calls lock").push("stat");
         let path = request.path().clone();
-        Box::pin(async move {
-            Ok(StatResponse::new(
-                path,
-                FileMetadata::new(FileKind::File).with_len(Some(ATOMIC_PAYLOAD.len() as u64)),
-            ))
-        })
+        let metadata = self.stat_metadata.clone();
+        Box::pin(async move { Ok(StatResponse::new(path, metadata)) })
     }
 
     fn open_reader<'a>(&'a self, request: OpenReaderRequest<'a>) -> SpiFuture<'a, FsResult<OpenedAsyncReader>> {
@@ -850,8 +939,11 @@ impl AsyncFileSystemSpi for AsyncAtomicRouteProbe {
         let info = OpenedFileInfo::new(
             FileSystemId::new("async-atomic-copy-route-test").expect("test id"),
             request.path().clone(),
-        )
-        .with_metadata(FileMetadata::new(FileKind::File).with_len(Some(ATOMIC_PAYLOAD.len() as u64)));
+        );
+        let info = match self.opened_metadata.clone() {
+            Some(metadata) => info.with_metadata(metadata),
+            None => info,
+        };
         Box::pin(async move {
             Ok(OpenedAsyncReader::new(
                 info,
@@ -967,6 +1059,23 @@ fn async_atomic_route_filesystem(
     with_copy_atomic_capability: bool,
     with_writer_atomic_capability: bool,
 ) -> AsyncAtomicRouteHandles {
+    async_atomic_route_filesystem_with_metadata(
+        commit_atomicity,
+        with_copy_atomic_capability,
+        with_writer_atomic_capability,
+        FileMetadata::new(FileKind::File).with_len(Some(ATOMIC_PAYLOAD.len() as u64)),
+        Some(FileMetadata::new(FileKind::File).with_len(Some(ATOMIC_PAYLOAD.len() as u64))),
+    )
+}
+
+#[cfg(feature = "async")]
+fn async_atomic_route_filesystem_with_metadata(
+    commit_atomicity: AchievedAtomicity,
+    with_copy_atomic_capability: bool,
+    with_writer_atomic_capability: bool,
+    stat_metadata: FileMetadata,
+    opened_metadata: Option<FileMetadata>,
+) -> AsyncAtomicRouteHandles {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let payload = Arc::new(Mutex::new(Vec::new()));
     let writer_options = Arc::new(Mutex::new(Vec::new()));
@@ -977,6 +1086,8 @@ fn async_atomic_route_filesystem(
         commit_atomicity,
         with_copy_atomic_capability,
         with_writer_atomic_capability,
+        stat_metadata,
+        opened_metadata,
     })
     .expect("valid async atomic-copy facade");
     (filesystem, calls, payload, writer_options)
@@ -994,6 +1105,92 @@ fn ready<F: Future>(future: F) -> F::Output {
         }
     }
     panic!("ready test future did not complete");
+}
+
+#[cfg(feature = "async")]
+#[test]
+fn test_async_stream_copy_validates_opened_source_metadata_before_opening_writer() {
+    let invalid_metadata = [
+        (
+            FileMetadata::new(FileKind::Directory),
+            CopyOptions::file(),
+            FsErrorKind::InvalidOptions,
+        ),
+        (
+            FileMetadata::new(FileKind::File).with_len(Some(ATOMIC_PAYLOAD.len() as u64)),
+            CopyOptions::file().with_max_bytes(Some(1)),
+            FsErrorKind::ResourceLimitExceeded,
+        ),
+    ];
+    for (opened_metadata, options, expected_kind) in invalid_metadata {
+        let (filesystem, calls, _, _) = async_atomic_route_filesystem_with_metadata(
+            AchievedAtomicity::Atomic,
+            true,
+            true,
+            FileMetadata::new(FileKind::File),
+            Some(opened_metadata),
+        );
+        let (failure, has_recovery) = ready(async {
+            let mut operation = filesystem
+                .begin_copy(path("/source"), path("/target"), options)
+                .unwrap();
+            let failure = operation
+                .execute()
+                .await
+                .expect_err("invalid opened metadata must be rejected");
+            (failure, operation.has_recovery())
+        });
+        assert_eq!(expected_kind, failure.error().kind());
+        assert_eq!(CopyFailureState::Unchanged, failure.state());
+        assert_eq!(CopyStats::default(), *failure.partial_stats());
+        assert!(!has_recovery);
+        let calls = calls.lock().expect("calls lock");
+        assert!(calls.contains(&"open_reader"));
+        assert!(!calls.contains(&"open_writer"));
+    }
+}
+
+#[cfg(feature = "async")]
+#[test]
+fn test_async_stream_copy_counts_kind_from_opened_source_metadata() {
+    let (filesystem, _, _, _) = async_atomic_route_filesystem_with_metadata(
+        AchievedAtomicity::Atomic,
+        true,
+        true,
+        FileMetadata::new(FileKind::File),
+        Some(FileMetadata::new(FileKind::Object).with_len(Some(ATOMIC_PAYLOAD.len() as u64))),
+    );
+    let outcome = ready(async {
+        let mut operation = filesystem
+            .begin_copy(path("/source"), path("/target"), CopyOptions::file())
+            .unwrap();
+        operation.execute().await
+    })
+    .expect("opened object metadata is supported");
+    assert_eq!(0, outcome.stats().files);
+    assert_eq!(1, outcome.stats().objects);
+    assert_eq!(ATOMIC_PAYLOAD.len() as u64, outcome.stats().bytes);
+}
+
+#[cfg(feature = "async")]
+#[test]
+fn test_async_stream_copy_uses_stat_metadata_when_opened_metadata_is_absent() {
+    let (filesystem, _, _, _) = async_atomic_route_filesystem_with_metadata(
+        AchievedAtomicity::Atomic,
+        true,
+        true,
+        FileMetadata::new(FileKind::File).with_len(Some(ATOMIC_PAYLOAD.len() as u64)),
+        None,
+    );
+    let outcome = ready(async {
+        let mut operation = filesystem
+            .begin_copy(path("/source"), path("/target"), CopyOptions::file())
+            .unwrap();
+        operation.execute().await
+    })
+    .expect("stat metadata remains the fallback");
+    assert_eq!(1, outcome.stats().files);
+    assert_eq!(0, outcome.stats().objects);
 }
 
 #[cfg(feature = "async")]
