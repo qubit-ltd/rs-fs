@@ -1052,7 +1052,7 @@ fn test_execution_binding_group_keeps_parent_target_for_children_after_group_clo
         stop_requests: Arc::new(Mutex::new(Vec::new())),
         prepared_probe: Arc::new(Mutex::new(None)),
     });
-    let mut parent = manager
+    let mut parent = group
         .try_submit(Default::default(), {
             let provider = provider;
             let effects = effects.clone();
@@ -1085,7 +1085,7 @@ fn test_execution_binding_group_keeps_parent_target_for_children_after_group_clo
                 Ok::<_, ()>(())
             }
         })
-        .expect("parent operation accepted");
+        .expect("group parent operation accepted");
     assert!(matches!(
         parent.wait_outcome().unwrap(),
         OperationOutcome::Succeeded(())
