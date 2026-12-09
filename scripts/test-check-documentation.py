@@ -75,6 +75,21 @@ class RedactDependencyDescriptionTests(unittest.TestCase):
             '^0.11',
         )
 
+    def test_curly_quote_pairs_allow_comma_and_numeric_explanation(self):
+        self.check_with(
+            'With rs-redact using qubit-redact “^0.11”, 2 adapters share URI redaction.',
+            'rs-redact crate 提供 URI 脱敏所用的 `qubit-redact` ‘^0.11’, 2 个适配器共享 URI 脱敏。',
+            '^0.11',
+        )
+
+    def test_composite_requirement_inside_curly_quote_pair_must_match_manifest(self):
+        with self.assertRaises(AssertionError):
+            self.check_with(
+                'With rs-redact using qubit-redact “^0.11, <0.11.2”, 2 adapters share URI redaction.',
+                'rs-redact crate 提供 URI 脱敏所用的 `qubit-redact` ‘^0.11’, 2 个适配器共享 URI 脱敏。',
+                '^0.11',
+            )
+
     def test_correct_bilingual_text_uses_core_manifest_series_table_form(self):
         self.check_with('`rs-redact` (`qubit-redact` ^0.12)', '`rs-redact`（`qubit-redact` `^0.12`）', '^0.12', table=True)
 

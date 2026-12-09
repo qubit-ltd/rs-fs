@@ -146,7 +146,10 @@ def check_redact_dependency_description(root=ROOT):
     requirement_text = re.escape(requirement)
     description = re.compile(
         r'rs-redact.{0,100}qubit-redact.{0,40}(?:'
-        + r'(?P<marker>[`"\'’“‘])' + requirement_text + r'(?P=marker)'
+        + r'(?:(?P<marker>[`"\'])' + requirement_text + r'(?P=marker)'
+        + r'|“' + requirement_text + r'”'
+        + r'|‘' + requirement_text + r'’'
+        + r')'
         + r'(?![0-9A-Za-z_+-]|\.[0-9])'
         + r'|'
         + requirement_text + r'(?![0-9A-Za-z_+-]|\.[0-9])'
