@@ -53,6 +53,7 @@ use qubit_fs::spi::PreparedFsRename;
 use qubit_fs::spi::PreparedFsTreePublish;
 use qubit_fs::spi::PreparedFsWrite;
 use qubit_operation::AsyncCleanup;
+use qubit_operation::AdmissionError;
 use qubit_operation::ChildOutcomeKind;
 use qubit_operation::ChildOutcomeSummary;
 use qubit_operation::ChildRelease;
@@ -1112,7 +1113,7 @@ fn test_execution_binding_group_keeps_parent_target_for_children_after_group_clo
         Ok(_) => panic!("a closed group must reject a root-target submission"),
         Err(rejected) => rejected,
     };
-    assert!(rejected.admission.is_some());
+    assert_eq!(rejected.admission, Some(AdmissionError::Closed));
     assert!(rejected.preparation.is_none());
     assert_eq!(rejected.request.path.as_str(), "/group/root");
     assert_eq!(rejected.request.contents, b"returned-to-caller");
