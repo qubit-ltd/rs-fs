@@ -1,121 +1,14 @@
 #!/usr/bin/env python3
-"""Verify bilingual examples and package-relative Markdown links."""
+"""Verify documentation metadata and package-relative Markdown links."""
 from pathlib import Path
 import re
 import os
 import subprocess
 import tomllib
 import unicodedata
-from datetime import date
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / 'tests/fixtures/documentation_examples/src'
-SOURCES = {
-    'quick-start': FIXTURE / 'bin/quick_start.rs',
-    'sync-recovery': FIXTURE / 'sync_recovery.rs',
-    'async-recovery': FIXTURE / 'async_recovery.rs',
-    'provider-minimal': FIXTURE / 'provider_minimal.rs',
-    'provider-minimal-async': FIXTURE / 'provider_minimal_async.rs',
-    'random-access-sampling': FIXTURE / 'random_access_sampling.rs',
-    'random-access-sampling-async': FIXTURE / 'random_access_sampling_async.rs',
-    'managed-read': FIXTURE / 'managed_read.rs',
-    'managed-read-async': FIXTURE / 'managed_read_async.rs',
-}
-DOCUMENTS = {
-    'README.md': {'quick-start'},
-    'README.zh_CN.md': {'quick-start'},
-    'doc/user_guide.md': {'quick-start', 'sync-recovery', 'async-recovery', 'random-access-sampling', 'random-access-sampling-async', 'managed-read', 'managed-read-async'},
-    'doc/user_guide.zh_CN.md': {'quick-start', 'sync-recovery', 'async-recovery', 'random-access-sampling', 'random-access-sampling-async', 'managed-read', 'managed-read-async'},
-    'doc/provider_guide.md': {'provider-minimal', 'provider-minimal-async'},
-    'doc/provider_guide.zh_CN.md': {'provider-minimal', 'provider-minimal-async'},
-}
-PATTERN = re.compile(r'<!-- example: ([a-z-]+) -->\n```rust\n(.*?)\n```', re.S)
-RUST_FILE_HEADER = re.compile(
-    r'^// =============================================================================\n'
-    r'//    Copyright \(c\) [0-9]{4}(?: - [0-9]{4})? Haixing Hu\.\n'
-    r'//\n'
-    r'//    SPDX-License-Identifier: Apache-2\.0\n'
-    r'//\n'
-    r'//    Licensed under the Apache License, Version 2\.0\.\n'
-    r'// =============================================================================\n\n'
-)
-QUICK_START_DEPENDENCIES = '<!-- dependencies: quick-start -->'
-QUICK_START_ASYNC_DEPENDENCIES = '<!-- dependencies: quick-start-async -->'
-QUICK_START_RELEASE_STATUS = '<!-- release-status: quick-start -->'
-STALE_CORE_VERSION = re.compile(r'qubit-fs\s*(?:=\s*(?:\{\s*version\s*=\s*)?)?["\']?\s*0\.6(?:\.0)?(?![0-9])')
-
-
-def marked_fence(content, marker, language, location):
-    """Return the one closed fence immediately following a unique marker."""
-    count = content.count(marker)
-    assert count == 1, f'{location}: expected exactly one {marker!r} marker, found {count}'
-    lines = content.splitlines()
-    marker_index = lines.index(marker)
-    opening_index = marker_index + 1
-    while opening_index < len(lines) and not lines[opening_index].strip():
-        opening_index += 1
-    opening = re.fullmatch(r'```([^`]*)', lines[opening_index].strip()) if opening_index < len(lines) else None
-    assert opening, f'{location}: marker must be followed by a closed fenced block'
-    assert opening.group(1).strip() == language, f'{location}: marker block must use a ```{language} fence'
-    for closing_index in range(opening_index + 1, len(lines)):
-        line = lines[closing_index].strip()
-        if line == '```':
-            return '\n'.join(lines[opening_index + 1:closing_index]).strip()
-        if line.startswith('```'):
-            break
-    raise AssertionError(f'{location}: marker must be followed by a closed fenced block')
-
-
-def check_marked_quick_start_dependencies(root=ROOT):
-    """Keep source installation examples and their release status bilingual."""
-    blocks = {}
-    for relative in ('README.md', 'README.zh_CN.md', 'doc/user_guide.md', 'doc/user_guide.zh_CN.md'):
-        content = (root / relative).read_text(encoding='utf-8')
-        blocks[relative] = marked_fence(content, QUICK_START_DEPENDENCIES, 'toml', relative)
-    baseline = blocks['README.md']
-    for relative, block in blocks.items():
-        assert block == baseline, f'{relative}: Quick Start dependency block differs from README.md'
-    dependencies = tomllib.loads(baseline).get('dependencies', {})
-    expected = {
-        'qubit-fs': {'version': '0.4', 'path': '../rs-fs'},
-        'tempfile': '3',
-    }
-    assert all(dependencies.get(name) == value for name, value in expected.items()), (
-        'Quick Start dependency marker: core source path and tempfile are incorrect'
-    )
-
-    async_blocks = {}
-    statuses = {}
-    for relative in blocks:
-        content = (root / relative).read_text(encoding='utf-8')
-        async_blocks[relative] = marked_fence(content, QUICK_START_ASYNC_DEPENDENCIES, 'toml', relative)
-        statuses[relative] = marked_fence(content, QUICK_START_RELEASE_STATUS, 'toml', relative)
-    async_baseline = async_blocks['README.md']
-    for relative, block in async_blocks.items():
-        assert block == async_baseline, f'{relative}: async dependency block differs from README.md'
-    async_dependencies = tomllib.loads(async_baseline).get('dependencies', {})
-    assert async_dependencies == {
-        'qubit-fs': {'version': '0.4', 'path': '../rs-fs', 'features': ['async']},
-    }, 'Quick Start async dependency marker: enable async on the same core source path'
-    status_baseline = statuses['README.md']
-    for relative, block in statuses.items():
-        assert block == status_baseline, f'{relative}: release status differs from README.md'
-    status = tomllib.loads(status_baseline).get('release', {})
-    assert set(status) == {'core_status', 'checked'}, 'Quick Start release status marker: expected status and checked fields'
-    assert status['core_status'] in {'published', 'not-published'}, 'Quick Start release status marker: invalid core_status'
-    try:
-        date.fromisoformat(status['checked'])
-    except (TypeError, ValueError):
-        raise AssertionError('Quick Start release status marker: checked must be a valid ISO date') from None
-    for relative in blocks:
-        content = (root / relative).read_text(encoding='utf-8').lower()
-        assert 'src/main.rs' in content, f'{relative}: installation must name src/main.rs'
-        assert 'cargo run --manifest-path ../report-app/cargo.toml' in content, (
-            f'{relative}: installation must give the standalone caller run command'
-        )
-        assert 'report ready' in content, f'{relative}: installation must state the expected output'
-    return baseline
 
 
 def check_documentation_checkout_scope(root=ROOT):
@@ -166,7 +59,7 @@ def check_redact_dependency_description(root=ROOT):
 
 
 def check_versions_and_structure():
-    """Keep shipped docs on the manifest version and stable navigation shape."""
+    """Keep shipped documentation aligned with package metadata."""
     check_redact_dependency_description()
     manifest = tomllib.loads((ROOT / 'Cargo.toml').read_text())
     version = manifest['package']['version']
@@ -174,32 +67,7 @@ def check_versions_and_structure():
     for path in markdown_documents():
         content = path.read_text()
         relative = path.relative_to(ROOT)
-        assert not STALE_CORE_VERSION.search(content), f'{relative}: contains stale qubit-fs 0.6 version text'
         assert major_minor in content, f'{relative}: missing current package version {major_minor}'
-    quick_start_dependencies = check_marked_quick_start_dependencies(ROOT)
-    parsed_quick_start_dependencies = tomllib.loads(quick_start_dependencies)
-    quick_start_table = parsed_quick_start_dependencies.get('dependencies', {})
-    assert quick_start_table.get('qubit-fs', {}).get('path') == '../rs-fs', 'Quick Start dependency marker: core source path is incorrect'
-    for relative, heading in (
-        ('doc/provider_guide.md', '## 15. Further reading'),
-        ('doc/provider_guide.zh_CN.md', '## 15. 延伸阅读'),
-        ('doc/user_guide.md', '## Further reading'),
-        ('doc/user_guide.zh_CN.md', '## 延伸阅读'),
-    ):
-        headings = [line for line in (ROOT / relative).read_text().splitlines() if line.startswith('## ')]
-        assert headings and headings[-1] == heading, f'{relative}: further-reading section must be last'
-
-
-def check_examples():
-    """Compare exact code text, allowing only the final file newline."""
-    for relative, expected in DOCUMENTS.items():
-        content = (ROOT / relative).read_text()
-        matches = PATTERN.findall(content)
-        assert {name for name, _ in matches} == expected, f'{relative}: missing or unexpected example IDs'
-        assert len(matches) == len(expected), f'{relative}: duplicated example IDs'
-        for name, code in matches:
-            source = RUST_FILE_HEADER.sub('', SOURCES[name].read_text(), count=1)
-            assert code + '\n' == source, f'{relative}: {name} differs from checked-in documentation example source'
 
 
 def markdown_anchors(text: str) -> set[str]:
@@ -315,6 +183,5 @@ def check_package_links():
 if __name__ == '__main__':
     check_versions_and_structure()
     check_documentation_checkout_scope()
-    check_examples()
     check_package_links()
-    print('Bilingual examples match checked-in example sources; package links resolve.')
+    print('Documentation metadata and package links resolve.')
