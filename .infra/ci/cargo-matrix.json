@@ -12,12 +12,6 @@
       "commands": ["check", "test", "doc"],
       "defaultFeatures": false,
       "features": []
-    },
-    {
-      "name": "async",
-      "commands": ["check", "test", "doc"],
-      "defaultFeatures": true,
-      "features": ["async"]
     }
   ]
 }
