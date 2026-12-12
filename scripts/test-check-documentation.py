@@ -2,7 +2,6 @@
 """Regression tests for the documentation checker."""
 from pathlib import Path
 import importlib.util
-import os
 import tempfile
 import unittest
 from unittest import mock
@@ -217,9 +216,7 @@ class MarkdownAnchorTests(unittest.TestCase):
             files = '\n'.join(['Cargo.toml', 'README.md', 'README.zh_CN.md', 'doc/user_guide.md', 'doc/user_guide.zh_CN.md', 'doc/provider_guide.md', 'doc/provider_guide.zh_CN.md', 'guide.md'])
             def run(*args, **kwargs):
                 return type('Result', (), {'returncode': 0, 'stdout': files, 'stderr': ''})()
-            with mock.patch.dict(os.environ, {'QUBIT_FS_SIBLING_ROOT': str(root.parent)}), \
-                    mock.patch.object(checker.subprocess, 'run', side_effect=run), \
-                    mock.patch.object(checker, 'DOCUMENTS', {'README.md': set()}), \
+            with mock.patch.object(checker.subprocess, 'run', side_effect=run), \
                     mock.patch.object(checker, 'ROOT', root), \
                     mock.patch.object(checker, 'markdown_documents', return_value=[root / 'README.md']):
                 checker.check_package_links()
@@ -233,9 +230,7 @@ class MarkdownAnchorTests(unittest.TestCase):
             files = '\n'.join(['Cargo.toml', 'README.md', 'guide.md'])
             def run(*args, **kwargs):
                 return type('Result', (), {'returncode': 0, 'stdout': files, 'stderr': ''})()
-            with mock.patch.dict(os.environ, {'QUBIT_FS_SIBLING_ROOT': str(root.parent)}), \
-                    mock.patch.object(checker.subprocess, 'run', side_effect=run), \
-                    mock.patch.object(checker, 'DOCUMENTS', {'README.md': set()}), \
+            with mock.patch.object(checker.subprocess, 'run', side_effect=run), \
                     mock.patch.object(checker, 'ROOT', root), \
                     mock.patch.object(checker, 'markdown_documents', return_value=[root / 'README.md']):
                 with self.assertRaisesRegex(AssertionError, r'README\.md.*guide\.md#missing'):
@@ -250,9 +245,7 @@ class MarkdownAnchorTests(unittest.TestCase):
             files = 'Cargo.toml\nREADME.md'
             def run(*args, **kwargs):
                 return type('Result', (), {'returncode': 0, 'stdout': files, 'stderr': ''})()
-            with mock.patch.dict(os.environ, {'QUBIT_FS_SIBLING_ROOT': str(root.parent)}), \
-                    mock.patch.object(checker.subprocess, 'run', side_effect=run), \
-                    mock.patch.object(checker, 'DOCUMENTS', {'README.md': set()}), \
+            with mock.patch.object(checker.subprocess, 'run', side_effect=run), \
                     mock.patch.object(checker, 'ROOT', root), \
                     mock.patch.object(checker, 'markdown_documents', return_value=[root / 'README.md']):
                 with self.assertRaisesRegex(AssertionError, 'escapes package'):
