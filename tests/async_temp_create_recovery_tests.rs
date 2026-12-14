@@ -12,8 +12,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -77,7 +76,7 @@ impl AsyncTempResourceSpi for Session {
     fn cleanup<'a>(self: Pin<&'a mut Self>) -> SpiFuture<'a, FsResult<()>> {
         let calls = Arc::clone(&self.cleanup_calls);
         Box::pin(async move {
-            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            if calls.seq_cst().fetch_add(1) == 0 {
                 Err(FsError::new(
                     FsErrorKind::Io,
                     FsOperation::CleanupTemp,
@@ -113,7 +112,7 @@ impl Future for DropSignal {
 
 impl Drop for DropSignal {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 
@@ -298,7 +297,7 @@ fn test_async_provider_open_failure_retains_file_and_directory_recovery() {
         assert_eq!(RecoveryCleanupState::Indeterminate, recovery.cleanup_state());
         ready(recovery.cleanup_async()).expect("cleanup can be retried");
         assert_eq!(RecoveryCleanupState::Completed, recovery.cleanup_state());
-        assert_eq!(2, cleanup_calls.load(Ordering::SeqCst));
+        assert_eq!(2, cleanup_calls.load_seq_cst());
     }
 }
 
@@ -345,7 +344,7 @@ fn test_async_provider_open_validation_still_retains_cleanup_session() {
                 .kind()
         );
         ready(recovery.cleanup_async()).expect("validation recovery remains cleanable");
-        assert_eq!(2, cleanup_calls.load(Ordering::SeqCst));
+        assert_eq!(2, cleanup_calls.load_seq_cst());
     }
 }
 
@@ -365,7 +364,7 @@ fn test_cancelling_async_temp_open_does_not_start_cleanup() {
             drop(opening);
         }
 
-        assert_eq!(1, pending_drops.load(Ordering::SeqCst));
-        assert_eq!(0, cleanup_calls.load(Ordering::SeqCst));
+        assert_eq!(1, pending_drops.load_seq_cst());
+        assert_eq!(0, cleanup_calls.load_seq_cst());
     }
 }

@@ -13,8 +13,7 @@ use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -112,7 +111,7 @@ impl AsyncInput for ScriptedInput {
         count: usize,
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
-        this.polls.fetch_add(1, Ordering::SeqCst);
+        this.polls.seq_cst().fetch_add(1);
         match this.step {
             Step::Error(kind) => Poll::Ready(Err(io::Error::new(kind, "injected"))),
             Step::TypedInterrupted => Poll::Ready(Err(io::Error::new(
@@ -224,7 +223,7 @@ fn test_forbidden_errors_are_io_without_retry() {
             };
             let error = result.unwrap_err();
             assert_eq!(FsErrorKind::Io, error.kind());
-            assert_eq!(1, polls.load(Ordering::SeqCst));
+            assert_eq!(1, polls.load_seq_cst());
         }
     }
 }
@@ -239,7 +238,7 @@ fn test_normalized_typed_interrupted_is_io_and_preserves_cause_chain() {
             run(filesystem.read_all(&path(), ReadOptions::default(), 10)).unwrap_err()
         };
         assert_eq!(FsErrorKind::Io, error.kind());
-        assert_eq!(1, polls.load(Ordering::SeqCst));
+        assert_eq!(1, polls.load_seq_cst());
         assert!(chain_has::<Marker>(&error));
         let mut current: Option<&(dyn Error + 'static)> = Some(&error);
         let mut source_chain_has_marker = false;
@@ -267,7 +266,7 @@ fn test_direct_typed_permission_error_is_preserved() {
         assert_eq!(Some("script-provider"), error.provider());
         assert_eq!(Some(FsEffectState::Applied), error.effect_state());
         assert!(chain_has::<Marker>(&error));
-        assert_eq!(1, polls.load(Ordering::SeqCst));
+        assert_eq!(1, polls.load_seq_cst());
     }
 }
 
@@ -276,7 +275,7 @@ fn test_pending_then_data_and_eof_succeeds() {
     let (filesystem, polls) = fs(Step::PendingThenData);
     let outcome = run(filesystem.read_all(&path(), ReadOptions::default(), 10)).unwrap();
     assert_eq!(b"abc", outcome.as_slice());
-    assert_eq!(3, polls.load(Ordering::SeqCst));
+    assert_eq!(3, polls.load_seq_cst());
 }
 
 #[test]
@@ -287,7 +286,7 @@ fn test_safe_reader_read_async_exposes_invalid_data_for_forbidden_error() {
         let mut bytes = [0; 4];
         let error = run(reader.read_async(&mut bytes)).unwrap_err();
         assert_eq!(io::ErrorKind::InvalidData, error.kind());
-        assert_eq!(1, polls.load(Ordering::SeqCst));
+        assert_eq!(1, polls.load_seq_cst());
     }
 }
 

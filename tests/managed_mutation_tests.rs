@@ -10,11 +10,10 @@ use std::sync::Arc;
 #[cfg(feature = "async")]
 use std::sync::Mutex;
 #[cfg(feature = "async")]
-use std::sync::atomic::AtomicUsize;
 #[cfg(feature = "async")]
-use std::sync::atomic::Ordering;
 
 #[cfg(feature = "async")]
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FsEffectFact;
 use qubit_fs::FsEffectSlotPool;
@@ -297,7 +296,7 @@ fn test_native_copy_partial_side_effect_never_opens_fallback_streams() {
 
         fn open_reader<'a>(&'a self, request: OpenReaderRequest<'a>) -> SpiFuture<'a, FsResult<OpenedAsyncReader>> {
             let _ = request;
-            self.fallback_opens.fetch_add(1, Ordering::SeqCst);
+            self.fallback_opens.seq_cst().fetch_add(1);
             Box::pin(async {
                 Err(FsError::new(
                     FsErrorKind::UnsupportedOperation,
@@ -309,7 +308,7 @@ fn test_native_copy_partial_side_effect_never_opens_fallback_streams() {
 
         fn open_writer<'a>(&'a self, request: OpenWriterRequest<'a>) -> SpiFuture<'a, FsResult<OpenedAsyncWriter>> {
             let _ = request;
-            self.fallback_opens.fetch_add(1, Ordering::SeqCst);
+            self.fallback_opens.seq_cst().fetch_add(1);
             Box::pin(async {
                 Err(FsError::new(
                     FsErrorKind::UnsupportedOperation,
@@ -374,7 +373,7 @@ fn test_native_copy_partial_side_effect_never_opens_fallback_streams() {
     let failure = ready(operation.execute()).expect_err("native failure remains failure");
     assert_eq!(CopyFailureState::PartiallyPublished, failure.state());
     assert_eq!(7, failure.partial_stats().bytes);
-    assert_eq!(0, fallback_opens.load(Ordering::SeqCst));
+    assert_eq!(0, fallback_opens.load_seq_cst());
 }
 
 #[cfg(feature = "async")]
@@ -591,7 +590,7 @@ fn test_version_precondition_rejects_support_only_conditional_write_before_open(
         }
         fn open_writer<'a>(&'a self, request: OpenWriterRequest<'a>) -> SpiFuture<'a, FsResult<OpenedAsyncWriter>> {
             let _ = request;
-            self.writer_opens.fetch_add(1, Ordering::SeqCst);
+            self.writer_opens.seq_cst().fetch_add(1);
             Box::pin(async {
                 Err(FsError::new(
                     FsErrorKind::Io,
@@ -630,5 +629,5 @@ fn test_version_precondition_rejects_support_only_conditional_write_before_open(
     );
     let error = result.expect_err("support-only conditional writes cannot guarantee atomic comparison and publication");
     assert_eq!(FsErrorKind::RequirementNotMet, error.error().kind());
-    assert_eq!(0, writer_opens.load(Ordering::SeqCst));
+    assert_eq!(0, writer_opens.load_seq_cst());
 }

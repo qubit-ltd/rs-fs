@@ -12,8 +12,7 @@
 mod common;
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use common::internal::async_recording_spi::AsyncRecordingConfig;
 use common::internal::async_recording_spi::async_recording_file_system;
@@ -113,12 +112,12 @@ impl FileSystemSpi for SyncOutcomeSpi {
     }
 
     fn create_directory(&self, _: CreateDirectoryRequest<'_>) -> FsResult<CreateDirectoryOutcome> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         Ok(CreateDirectoryOutcome::new(true))
     }
 
     fn delete_file(&self, _: DeleteFileRequest<'_>) -> FsResult<DeleteOutcome> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         Ok(DeleteOutcome::new(true))
     }
 }
@@ -162,7 +161,7 @@ fn test_assess_copy_preflight_preserves_request_context() {
     assert_eq!(Some(&same), sync_error.target());
     assert_eq!(
         0,
-        sync_calls.load(Ordering::SeqCst),
+        sync_calls.load_seq_cst(),
         "local rejection must not call provider"
     );
     assert!(probe.calls().is_empty(), "local copy rejection must not call provider");
@@ -219,7 +218,7 @@ fn test_sync_async_outcome_diagnostics_match() {
     let delete = ready(filesystem.delete_file(&resource_path, DeleteOptions::default()))
         .expect_err("missing target without missing_ok should violate the contract");
     assert_diagnostics_match(&sync_delete, &delete);
-    assert_eq!(2, sync_calls.load(Ordering::SeqCst));
+    assert_eq!(2, sync_calls.load_seq_cst());
 }
 
 /// Compares the diagnostic context shared by sync and async facade errors.

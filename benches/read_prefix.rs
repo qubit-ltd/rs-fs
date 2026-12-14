@@ -9,9 +9,8 @@
 
 use std::hint::black_box;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicU64;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use criterion::BenchmarkId;
 use criterion::Criterion;
@@ -98,7 +97,7 @@ impl FileSystemSpi for BenchmarkSpi {
         let options = request.options().options();
         let length = options.length();
         self.requested_length
-            .store(length.unwrap_or(u64::MAX), Ordering::Relaxed);
+            .store_relaxed(length.unwrap_or(u64::MAX));
         let offset = usize::try_from(options.offset().unwrap_or(0))
             .unwrap_or(usize::MAX)
             .min(self.payload.len());
@@ -132,7 +131,7 @@ impl Input for BenchmarkReader {
         let length = count.min(self.end - self.offset);
         output[index..index + length].copy_from_slice(&self.payload[self.offset..self.offset + length]);
         self.offset += length;
-        self.consumed.fetch_add(length, Ordering::Relaxed);
+        self.consumed.relaxed().fetch_add(length);
         Ok(length)
     }
 }
@@ -152,15 +151,15 @@ fn read_prefix(c: &mut Criterion) {
             ))
             .expect("benchmark facade");
             for maximum in [8192, 65536] {
-                consumed.store(0, Ordering::Relaxed);
+                consumed.store_relaxed(0);
                 let outcome = filesystem
                     .read_prefix(&path, Default::default(), maximum)
                     .expect("benchmark probe");
                 assert_eq!(outcome.bytes().len(), maximum);
                 let bytes = outcome.into_bytes();
-                assert_eq!(consumed.swap(0, Ordering::Relaxed), maximum);
+                assert_eq!(consumed.relaxed().swap(0), maximum);
                 assert_eq!(
-                    requested.load(Ordering::Relaxed),
+                    requested.load_relaxed(),
                     if ranged { maximum as u64 } else { u64::MAX }
                 );
                 eprintln!(

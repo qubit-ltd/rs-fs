@@ -9,8 +9,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use qubit_fs::FsError;
 use qubit_fs::FsResult;
@@ -86,7 +85,7 @@ impl ListingProvider {
 
     /// Captures the dispatched request and creates an independent iterator.
     fn open(&self, request: ListRequest<'_>) -> Entries {
-        self.observations.list_calls.fetch_add(1, Ordering::SeqCst);
+        self.observations.list_calls.seq_cst().fetch_add(1);
         self.observations
             .requests
             .lock()
@@ -153,7 +152,7 @@ struct Entries {
 impl DirectoryStreamSpi for Entries {
     /// Returns the next configured entry exactly once.
     fn next_entry(&mut self) -> FsResult<Option<DirEntry>> {
-        self.observations.next_calls.fetch_add(1, Ordering::SeqCst);
+        self.observations.next_calls.seq_cst().fetch_add(1);
         Ok(self.entries.next())
     }
 }

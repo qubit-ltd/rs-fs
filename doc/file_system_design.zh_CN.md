@@ -3,7 +3,7 @@
 [English design](file_system_design.md) · [用户指南](user_guide.zh_CN.md)
 
 本文描述 0.4 的设计，明确区分应用策略、提供者能力、发布事实和资源所有权。
-基线为 Rust 1.94、edition 2024；默认 feature 集为空，异步 API 通过 `async` 显式启用。
+基线为 Rust 1.100.1、edition 2024；默认 feature 集为空，异步 API 通过 `async` 显式启用。
 
 ## 分层与所有权
 

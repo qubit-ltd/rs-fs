@@ -6,7 +6,8 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
+
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 /// Pool capacity and shared counter retained by pool clones and leases.
 pub(in crate::execution::effect_observer) struct EffectSlotPoolInner {

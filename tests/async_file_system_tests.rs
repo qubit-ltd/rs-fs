@@ -12,8 +12,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -82,7 +81,7 @@ struct CountingPropertiesSpi {
 impl AsyncFileSystemSpi for CountingPropertiesSpi {
     /// Returns a fallback-capable provider snapshot and records the request.
     fn properties(&self) -> ProviderProperties {
-        self.property_calls.fetch_add(1, Ordering::SeqCst);
+        self.property_calls.seq_cst().fetch_add(1);
         ProviderProperties::new(
             FileSystemInfo::new(
                 FileSystemId::new("async-properties-test").expect("test id should be valid"),
@@ -277,7 +276,7 @@ fn test_async_properties_derive_conditional_copy_and_cache_snapshot() {
     );
     let clone = file_system.clone();
     assert_eq!(file_system.properties().info().id(), clone.properties().info().id(),);
-    assert_eq!(1, property_calls.load(Ordering::SeqCst));
+    assert_eq!(1, property_calls.load_seq_cst());
 }
 
 /// Exercises the optional trait default which explicitly declines a provider

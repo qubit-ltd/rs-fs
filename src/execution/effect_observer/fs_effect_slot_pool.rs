@@ -6,8 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::RmwOrder;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use super::FsEffectCapacityError;
 use super::FsEffectReservation;
@@ -65,9 +66,7 @@ impl FsEffectSlotPool {
     /// currently held.
     pub fn reserve(&self) -> Result<FsEffectReservation, FsEffectCapacityError> {
         let used = &self.inner.used;
-        let result = used.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n < self.inner.capacity).then(|| n + 1)
-        });
+        let result = used.rmw(RmwOrder::AcqRel).try_fetch_inc_up_to(self.inner.capacity);
         if result.is_err() {
             return Err(FsEffectCapacityError);
         }

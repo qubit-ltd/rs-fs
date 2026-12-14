@@ -10,8 +10,7 @@
 use std::io;
 use std::io::Cursor;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use qubit_fs::FileSystem;
 use qubit_fs::FsError;
@@ -132,7 +131,7 @@ impl FileSystemSpi for Provider {
 impl Output for Writer {
     type Item = u8;
     unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
-        if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.0.seq_cst().fetch_add(1) == 0 {
             if self.4 {
                 return Err(io::Error::from(io::ErrorKind::Interrupted));
             }
@@ -155,7 +154,7 @@ impl Output for Writer {
 }
 impl FileWriterSpi for Writer {
     fn commit(&mut self) -> Result<WriteOutcome, SpiWriteFailure> {
-        self.1.fetch_add(1, Ordering::SeqCst);
+        self.1.seq_cst().fetch_add(1);
         Ok(WriteOutcome::new(
             AchievedAtomicity::Atomic,
             PublicationMethod::AtomicRename,
@@ -215,7 +214,7 @@ fn test_write_fully_does_not_retry_conflicting_interruption() {
         let error = writer
             .write_fully(b"payload")
             .expect_err("conflicting error must propagate");
-        assert_eq!(1, calls.load(Ordering::SeqCst), "inner kind {kind:?}");
+        assert_eq!(1, calls.load_seq_cst(), "inner kind {kind:?}");
         assert_eq!(io::ErrorKind::Other, error.kind());
         let typed = error
             .get_ref()
@@ -224,7 +223,7 @@ fn test_write_fully_does_not_retry_conflicting_interruption() {
         assert_eq!(kind, typed.kind());
         assert_eq!(Some("scripted provider"), typed.provider());
         assert_eq!(Some(&Path::parse("/target").unwrap()), typed.path());
-        assert_eq!(0, commits.load(Ordering::SeqCst));
+        assert_eq!(0, commits.load_seq_cst());
         assert_eq!(WriterState::Indeterminate, writer.state());
         assert_eq!(WriteAbortOutcome::Indeterminate, writer.abort().unwrap());
     }
@@ -245,10 +244,10 @@ fn test_typed_interrupted_with_unchanged_is_a_retry_candidate() {
         let result = writer.write_fully(b"payload");
         if effect == FsEffectState::Unchanged {
             assert!(result.is_ok());
-            assert_eq!(2, calls.load(Ordering::SeqCst));
+            assert_eq!(2, calls.load_seq_cst());
         } else {
             assert!(result.is_err());
-            assert_eq!(1, calls.load(Ordering::SeqCst));
+            assert_eq!(1, calls.load_seq_cst());
         }
     }
 }
@@ -260,7 +259,7 @@ fn test_typed_interrupted_without_effect_is_not_retried() {
         .open_writer(&Path::parse("/target").unwrap(), WriteOptions::default())
         .unwrap();
     assert!(writer.write_fully(b"payload").is_err());
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 }
 
 #[test]
@@ -270,7 +269,7 @@ fn test_ordinary_interrupted_remains_retryable() {
         .open_writer(&Path::parse("/target").unwrap(), WriteOptions::default())
         .unwrap();
     assert!(writer.write_fully(b"payload").is_ok());
-    assert_eq!(2, calls.load(Ordering::SeqCst));
+    assert_eq!(2, calls.load_seq_cst());
 }
 
 #[test]
@@ -283,8 +282,8 @@ fn test_stream_copy_does_not_retry_conflicting_interruption() {
             CopyOptions::file(),
         )
         .expect_err("stream write failure must be reported");
-    assert_eq!(1, calls.load(Ordering::SeqCst));
-    assert_eq!(0, commits.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
+    assert_eq!(0, commits.load_seq_cst());
     assert_eq!(FsErrorKind::PermissionDenied, failure.error().kind());
     assert_eq!(CopyFailureState::Indeterminate, failure.state());
     assert_eq!(FsOperation::Copy, failure.error().operation());

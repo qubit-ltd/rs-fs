@@ -14,8 +14,7 @@ mod common;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -114,7 +113,7 @@ struct PendingAfterConsumeSession {
 
 impl AsyncDirectoryStreamSession for PendingAfterConsumeSession {
     fn next_entry_async(&mut self) -> SpiFuture<'_, FsResult<Option<DirEntry>>> {
-        self.next_calls.fetch_add(1, Ordering::SeqCst);
+        self.next_calls.seq_cst().fetch_add(1);
         Box::pin(std::future::poll_fn(move |_| {
             if self.pending_polls_remaining > 0 {
                 self.pending_polls_remaining -= 1;
@@ -154,7 +153,7 @@ fn test_pending_cancellation_does_not_silently_continue() {
 
     drop(stream.next_entry_async());
     assert_eq!(DirectoryStreamState::Open, stream.state());
-    assert_eq!(0, next_calls.load(Ordering::SeqCst));
+    assert_eq!(0, next_calls.load_seq_cst());
 
     let mut pending = Box::pin(stream.next_entry_async());
     let mut context = Context::from_waker(Waker::noop());
@@ -162,11 +161,11 @@ fn test_pending_cancellation_does_not_silently_continue() {
     drop(pending);
 
     assert_eq!(DirectoryStreamState::Failed, stream.state());
-    assert_eq!(1, next_calls.load(Ordering::SeqCst));
+    assert_eq!(1, next_calls.load_seq_cst());
     let error = common::poll_support::ready(stream.next_entry_async()).unwrap_err();
     assert_eq!(FsErrorKind::InvalidState, error.kind());
     assert_eq!(DirectoryStreamState::Failed, stream.state());
-    assert_eq!(1, next_calls.load(Ordering::SeqCst));
+    assert_eq!(1, next_calls.load_seq_cst());
 }
 
 /// A completed next call can remain pending repeatedly, then yield an entry
@@ -199,7 +198,7 @@ fn test_repeated_pending_then_entry_and_eof() {
             .is_none()
     );
     assert_eq!(DirectoryStreamState::Exhausted, stream.state());
-    assert_eq!(2, next_calls.load(Ordering::SeqCst));
+    assert_eq!(2, next_calls.load_seq_cst());
 }
 
 /// Provider errors retain their category and make the stream terminal.
@@ -217,14 +216,14 @@ fn test_provider_error_remains_terminal() {
     let error = common::poll_support::ready(stream.next_entry_async()).unwrap_err();
     assert_eq!(FsErrorKind::UnsupportedOperation, error.kind());
     assert_eq!(DirectoryStreamState::Failed, stream.state());
-    assert_eq!(1, next_calls.load(Ordering::SeqCst));
+    assert_eq!(1, next_calls.load_seq_cst());
     assert_eq!(
         FsErrorKind::InvalidState,
         common::poll_support::ready(stream.next_entry_async())
             .unwrap_err()
             .kind()
     );
-    assert_eq!(1, next_calls.load(Ordering::SeqCst));
+    assert_eq!(1, next_calls.load_seq_cst());
 }
 
 /// An out-of-scope provider entry keeps its contract-violation category.
@@ -249,7 +248,7 @@ fn test_out_of_scope_entry_remains_a_contract_violation() {
     assert_eq!(FsErrorKind::ProviderContractViolation, error.kind());
     drop(future);
     assert_eq!(DirectoryStreamState::Failed, stream.state());
-    assert_eq!(1, next_calls.load(Ordering::SeqCst));
+    assert_eq!(1, next_calls.load_seq_cst());
 }
 
 /// A deadline rejection keeps its resource-limit category without dispatch.
@@ -270,5 +269,5 @@ fn test_deadline_rejection_does_not_call_provider() {
     let error = common::poll_support::ready(stream.next_entry_async()).unwrap_err();
     assert_eq!(FsErrorKind::ResourceLimitExceeded, error.kind());
     assert_eq!(DirectoryStreamState::Failed, stream.state());
-    assert_eq!(0, next_calls.load(Ordering::SeqCst));
+    assert_eq!(0, next_calls.load_seq_cst());
 }

@@ -12,7 +12,6 @@ mod common;
 mod support;
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 #[cfg(feature = "async")]
 use qubit_fs::AsyncFileSystem;
@@ -63,7 +62,7 @@ fn test_range_overflow_precedes_sync_dispatch_and_capabilities() {
             assert_eq!(error.operation(), FsOperation::OpenReader);
             assert_eq!(error.path(), Some(&path));
         }
-        assert_eq!(observations.opens.load(Ordering::SeqCst), 0);
+        assert_eq!(observations.opens.load_seq_cst(), 0);
     }
 }
 
@@ -79,7 +78,7 @@ fn test_range_overflow_precedes_async_dispatch() {
     assert_eq!(error.kind(), FsErrorKind::InvalidOptions);
     let error = common::poll_support::ready(fs.read_prefix(&path, options, 0)).expect_err("overflow");
     assert_eq!(error.kind(), FsErrorKind::InvalidOptions);
-    assert_eq!(observations.opens.load(Ordering::SeqCst), 0);
+    assert_eq!(observations.opens.load_seq_cst(), 0);
 }
 
 /// Empty windows still open once, including at the maximum representable
@@ -96,7 +95,7 @@ fn test_empty_range_and_eof_preserve_open() {
             .read_all(&Path::parse("/payload").expect("path"), options, 16)
             .expect("range");
         assert_eq!(bytes, expected);
-        assert_eq!(observations.opens.load(Ordering::SeqCst), 1);
-        assert_eq!(observations.stats.load(Ordering::SeqCst), 0);
+        assert_eq!(observations.opens.load_seq_cst(), 1);
+        assert_eq!(observations.stats.load_seq_cst(), 0);
     }
 }

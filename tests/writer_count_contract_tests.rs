@@ -10,8 +10,7 @@
 use std::io;
 use std::io::Result as IoResult;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use qubit_fs::FileSystem;
 use qubit_fs::FsError;
@@ -110,10 +109,10 @@ impl Output for SyncWriter {
     type Item = u8;
     unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> IoResult<usize> {
         if count == 0 {
-            self.0.writes.fetch_add(1, Ordering::SeqCst);
+            self.0.writes.seq_cst().fetch_add(1);
             return Ok(1);
         }
-        let call = self.0.writes.fetch_add(1, Ordering::SeqCst);
+        let call = self.0.writes.seq_cst().fetch_add(1);
         if call == 0 {
             let accepted = count.min(2);
             self.0
@@ -129,20 +128,20 @@ impl Output for SyncWriter {
         }
     }
     fn flush(&mut self) -> IoResult<()> {
-        self.0.flushes.fetch_add(1, Ordering::SeqCst);
+        self.0.flushes.seq_cst().fetch_add(1);
         Ok(())
     }
 }
 impl FileWriterSpi for SyncWriter {
     fn commit(&mut self) -> Result<WriteOutcome, SpiWriteFailure> {
-        self.0.commits.fetch_add(1, Ordering::SeqCst);
+        self.0.commits.seq_cst().fetch_add(1);
         Ok(WriteOutcome::new(
             AchievedAtomicity::Atomic,
             PublicationMethod::AtomicRename,
         ))
     }
     fn abort(&mut self) -> FsResult<WriteAbortOutcome> {
-        self.0.aborts.fetch_add(1, Ordering::SeqCst);
+        self.0.aborts.seq_cst().fetch_add(1);
         Ok(WriteAbortOutcome::Indeterminate)
     }
 }
@@ -174,12 +173,12 @@ fn test_sync_overreported_write_poisoning_blocks_commit() {
     assert!(unsafe { writer.write_unchecked(payload, 0, 1) }.is_err());
     assert!(writer.flush().is_err());
     assert!(writer.commit().is_err());
-    assert_eq!(2, probe.writes.load(Ordering::SeqCst));
-    assert_eq!(0, probe.flushes.load(Ordering::SeqCst));
-    assert_eq!(0, probe.commits.load(Ordering::SeqCst));
+    assert_eq!(2, probe.writes.load_seq_cst());
+    assert_eq!(0, probe.flushes.load_seq_cst());
+    assert_eq!(0, probe.commits.load_seq_cst());
     assert_eq!(WriteAbortOutcome::Indeterminate, writer.abort().unwrap());
     assert_eq!(WriterState::Indeterminate, writer.state());
-    assert_eq!(1, probe.aborts.load(Ordering::SeqCst));
+    assert_eq!(1, probe.aborts.load_seq_cst());
 }
 
 #[test]
@@ -191,7 +190,7 @@ fn test_sync_zero_length_overreported_write_is_rejected() {
     let error = unsafe { writer.write_unchecked(b"", 0, 0) }.unwrap_err();
     assert_contract_error(&error, &path);
     assert_eq!(WriterState::Indeterminate, writer.state());
-    assert_eq!(0, probe.commits.load(Ordering::SeqCst));
+    assert_eq!(0, probe.commits.load_seq_cst());
 }
 
 #[test]
@@ -213,7 +212,7 @@ fn test_sync_write_all_overcount_retains_recovery_and_prefix_count() {
     };
     assert_eq!(WriterState::Indeterminate, writer.state());
     assert_eq!(b"ab", probe.accepted.lock().unwrap().as_slice());
-    assert_eq!(0, probe.commits.load(Ordering::SeqCst));
+    assert_eq!(0, probe.commits.load_seq_cst());
 }
 
 #[cfg(feature = "async")]
@@ -245,7 +244,6 @@ mod asynchronous {
     use super::IoResult;
     use super::OpenWriterRequest;
     use super::OpenedFileInfo;
-    use super::Ordering;
     use super::PROVIDER;
     use super::Path;
     use super::Probe;
@@ -294,10 +292,10 @@ mod asynchronous {
         ) -> Poll<IoResult<usize>> {
             let this = self.get_mut();
             if count == 0 {
-                this.0.writes.fetch_add(1, Ordering::SeqCst);
+                this.0.writes.seq_cst().fetch_add(1);
                 return Poll::Ready(Ok(1));
             }
-            let call = this.0.writes.fetch_add(1, Ordering::SeqCst);
+            let call = this.0.writes.seq_cst().fetch_add(1);
             if call == 0 {
                 let accepted = count.min(2);
                 this.0
@@ -313,15 +311,15 @@ mod asynchronous {
             }
         }
         fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<IoResult<()>> {
-            self.get_mut().0.flushes.fetch_add(1, Ordering::SeqCst);
+            self.get_mut().0.flushes.seq_cst().fetch_add(1);
             Poll::Ready(Ok(()))
         }
     }
     impl AsyncFileWriteSession for AsyncWriter {
         fn commit_async<'a>(self: Pin<&'a mut Self>) -> SpiFuture<'a, Result<WriteOutcome, WriteFailure>> {
             let probe = Arc::clone(&self.get_mut().0);
-            let attempt = probe.commits.fetch_add(1, Ordering::SeqCst);
-            let failure = probe.async_commit_failure.load(Ordering::SeqCst);
+            let attempt = probe.commits.seq_cst().fetch_add(1);
+            let failure = probe.async_commit_failure.load_seq_cst();
             Box::pin(async move {
                 if failure != 0 && attempt == 0 {
                     let state = match failure {
@@ -337,14 +335,14 @@ mod asynchronous {
                 }
                 Ok(
                     WriteOutcome::new(AchievedAtomicity::Atomic, PublicationMethod::AtomicRename)
-                        .with_bytes_written(probe.async_expected_bytes.load(Ordering::SeqCst) as u64),
+                        .with_bytes_written(probe.async_expected_bytes.load_seq_cst() as u64),
                 )
             })
         }
         fn abort_async<'a>(self: Pin<&'a mut Self>) -> SpiFuture<'a, FsResult<WriteAbortOutcome>> {
             let probe = Arc::clone(&self.get_mut().0);
-            probe.aborts.fetch_add(1, Ordering::SeqCst);
-            let outcome = probe.async_abort_outcome.load(Ordering::SeqCst);
+            probe.aborts.seq_cst().fetch_add(1);
+            let outcome = probe.async_abort_outcome.load_seq_cst();
             Box::pin(async move {
                 Ok(match outcome {
                     1 => WriteAbortOutcome::NotPublished,
@@ -400,12 +398,12 @@ mod asynchronous {
             ));
             assert!(matches!(Pin::new(&mut writer).poll_flush(&mut cx), Poll::Ready(Err(_))));
             assert!(ready(writer.commit_async()).is_err());
-            assert_eq!(2, probe.writes.load(Ordering::SeqCst));
-            assert_eq!(0, probe.flushes.load(Ordering::SeqCst));
-            assert_eq!(0, probe.commits.load(Ordering::SeqCst));
+            assert_eq!(2, probe.writes.load_seq_cst());
+            assert_eq!(0, probe.flushes.load_seq_cst());
+            assert_eq!(0, probe.commits.load_seq_cst());
             assert_eq!(WriteAbortOutcome::Indeterminate, ready(writer.abort_async()).unwrap());
             assert_eq!(WriterState::Indeterminate, writer.state());
-            assert_eq!(1, probe.aborts.load(Ordering::SeqCst));
+            assert_eq!(1, probe.aborts.load_seq_cst());
         });
     }
 
@@ -421,8 +419,8 @@ mod asynchronous {
             let result = unsafe { Pin::new(&mut writer).poll_write_unchecked(&mut cx, b"", 0, 0) };
             assert!(matches!(result, Poll::Ready(Ok(0))));
             assert_eq!(state, writer.state());
-            assert_eq!(0, probe.writes.load(Ordering::SeqCst));
-            assert_eq!(0, probe.commits.load(Ordering::SeqCst));
+            assert_eq!(0, probe.writes.load_seq_cst());
+            assert_eq!(0, probe.commits.load_seq_cst());
         });
     }
 
@@ -438,8 +436,8 @@ mod asynchronous {
             (0, 1, WriterState::Aborted),
         ] {
             let probe = Arc::new(Probe::default());
-            probe.async_commit_failure.store(commit_failure, Ordering::SeqCst);
-            probe.async_abort_outcome.store(abort_outcome, Ordering::SeqCst);
+            probe.async_commit_failure.store_seq_cst(commit_failure);
+            probe.async_abort_outcome.store_seq_cst(abort_outcome);
             let fs = AsyncFileSystem::from_spi(AsyncFs(Arc::clone(&probe))).unwrap();
             let path = Path::parse("/count-async-zero-state").unwrap();
             ready(async {
@@ -454,7 +452,7 @@ mod asynchronous {
 
                 let mut cx = Context::from_waker(Waker::noop());
                 if expected == WriterState::Open {
-                    probe.async_expected_bytes.store(1, Ordering::SeqCst);
+                    probe.async_expected_bytes.store_seq_cst(1);
                     assert!(matches!(
                         unsafe { Pin::new(&mut writer).poll_write_unchecked(&mut cx, b"x", 0, 1) },
                         Poll::Ready(Ok(1))
@@ -462,16 +460,16 @@ mod asynchronous {
                 }
 
                 let state = writer.state();
-                let writes = probe.writes.load(Ordering::SeqCst);
-                let flushes = probe.flushes.load(Ordering::SeqCst);
-                let commits = probe.commits.load(Ordering::SeqCst);
+                let writes = probe.writes.load_seq_cst();
+                let flushes = probe.flushes.load_seq_cst();
+                let commits = probe.commits.load_seq_cst();
                 for (input, index) in [(&b""[..], 0), (&b"abc"[..], 3)] {
                     let result = unsafe { Pin::new(&mut writer).poll_write_unchecked(&mut cx, input, index, 0) };
                     assert!(matches!(result, Poll::Ready(Ok(0))));
                     assert_eq!(state, writer.state());
-                    assert_eq!(writes, probe.writes.load(Ordering::SeqCst));
-                    assert_eq!(flushes, probe.flushes.load(Ordering::SeqCst));
-                    assert_eq!(commits, probe.commits.load(Ordering::SeqCst));
+                    assert_eq!(writes, probe.writes.load_seq_cst());
+                    assert_eq!(flushes, probe.flushes.load_seq_cst());
+                    assert_eq!(commits, probe.commits.load_seq_cst());
                 }
                 assert_eq!(expected, writer.state());
                 if expected == WriterState::Open {
@@ -504,6 +502,6 @@ mod asynchronous {
             AsyncWriterRecovery::Rejected(_) => panic!("writer was validated"),
         }
         assert_eq!(b"ab", probe.accepted.lock().unwrap().as_slice());
-        assert_eq!(0, probe.commits.load(Ordering::SeqCst));
+        assert_eq!(0, probe.commits.load_seq_cst());
     }
 }

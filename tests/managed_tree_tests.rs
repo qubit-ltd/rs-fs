@@ -8,11 +8,10 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FsOwnedTreePublishRequest;
 use qubit_fs::FsPrepareFailure;
 use qubit_fs::Path;
@@ -57,14 +56,14 @@ impl ManagedFsTreeSpi for NonCasTreeProvider {
         &self,
         request: FsOwnedTreePublishRequest,
     ) -> Result<Arc<dyn PreparedFsTreePublish>, FsPrepareFailure<FsOwnedTreePublishRequest>> {
-        self.preparations.fetch_add(1, Ordering::SeqCst);
+        self.preparations.seq_cst().fetch_add(1);
         if request.publication.atomicity == AtomicityRequirement::Required && request.validated_version.is_some() {
             return Err(FsPrepareFailure {
                 kind: FsPrepareFailureKind::Unsupported,
                 request,
             });
         }
-        self.effects.fetch_add(1, Ordering::SeqCst);
+        self.effects.seq_cst().fetch_add(1);
         unreachable!("this fake provider is used only for unsupported Required requests")
     }
 }
@@ -412,7 +411,7 @@ fn test_staged_owner_retains_cleanup_after_validation_failure() {
         move || {
             let counted = Arc::clone(&counted);
             Box::pin(async move {
-                counted.fetch_add(1, Ordering::SeqCst);
+                counted.seq_cst().fetch_add(1);
                 Ok(())
             })
         },
@@ -420,7 +419,7 @@ fn test_staged_owner_retains_cleanup_after_validation_failure() {
             assert!(staged.validate_entry("../escape", "escape", false, 0).is_err());
         }
     );
-    assert_eq!(cleanups.load(Ordering::SeqCst), 1);
+    assert_eq!(cleanups.load_seq_cst(), 1);
     assert!(settlement.recoveries.is_empty());
 }
 
@@ -440,7 +439,7 @@ fn test_staged_entry_rejections_do_not_consume_budget() {
         move || {
             let counted = Arc::clone(&counted);
             Box::pin(async move {
-                counted.fetch_add(1, Ordering::SeqCst);
+                counted.seq_cst().fetch_add(1);
                 Ok(())
             })
         },
@@ -452,7 +451,7 @@ fn test_staged_entry_rejections_do_not_consume_budget() {
             assert!(staged.validate_entry("next", "next", false, 0).is_err());
         }
     );
-    assert_eq!(cleanups.load(Ordering::SeqCst), 1);
+    assert_eq!(cleanups.load_seq_cst(), 1);
     assert!(settlement.recoveries.is_empty());
 }
 
@@ -475,7 +474,7 @@ fn test_failed_cleanup_keeps_owner_for_retry() {
                     Box::new(move || {
                         let counted = Arc::clone(&counted);
                         Box::pin(async move {
-                            if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                            if counted.seq_cst().fetch_add(1) == 0 {
                                 Err(FsError::new(
                                     FsErrorKind::Other,
                                     FsErrorOperation::Other,
@@ -500,10 +499,10 @@ fn test_failed_cleanup_keeps_owner_for_retry() {
     let settlement = operation.wait_settlement().unwrap();
     assert_eq!(settlement.recoveries.len(), 1);
     let recovery = &settlement.recoveries[0];
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load_seq_cst(), 1);
     let report = recovery.try_retry().unwrap().wait().unwrap();
     assert_eq!(report.recovery.phase, RecoveryPhase::Resolved);
-    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(attempts.load_seq_cst(), 2);
     let _shutdown_report = manager
         .request_shutdown(ShutdownMode::Drain)
         .wait()
@@ -529,7 +528,7 @@ fn test_rejected_staging_commit_publishes_identity_before_cleanup_failure() {
                 Box::new(move || {
                     let counted = Arc::clone(&counted);
                     Box::pin(async move {
-                        if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                        if counted.seq_cst().fetch_add(1) == 0 {
                             Err(FsError::new(
                                 FsErrorKind::Other,
                                 FsErrorOperation::Other,
@@ -554,7 +553,7 @@ fn test_rejected_staging_commit_publishes_identity_before_cleanup_failure() {
     };
     assert!(commit_error.contains("staging owner registration failed"));
     let settlement = operation.wait_settlement().unwrap();
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load_seq_cst(), 1);
     assert_eq!(settlement.recoveries.len(), 1);
     let recovery = &settlement.recoveries[0];
     let snapshot = recovery.snapshot();
@@ -572,7 +571,7 @@ fn test_rejected_staging_commit_publishes_identity_before_cleanup_failure() {
 
     let report = recovery.try_retry().unwrap().wait().unwrap();
     assert_eq!(report.recovery.phase, RecoveryPhase::Resolved);
-    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(attempts.load_seq_cst(), 2);
     let _shutdown_report = manager
         .request_shutdown(ShutdownMode::Drain)
         .wait()
@@ -615,7 +614,7 @@ fn test_changed_tree_version_blocks_required_publish_and_keeps_cleanup_owner() {
         "/stage",
         TreeValidationOptions::default(),
         move || {
-            counted_cleanup.fetch_add(1, Ordering::SeqCst);
+            counted_cleanup.seq_cst().fetch_add(1);
             Box::pin(async { Ok(()) })
         },
         {
@@ -654,7 +653,7 @@ fn test_changed_tree_version_blocks_required_publish_and_keeps_cleanup_owner() {
                     )
                     .is_err()
             );
-            assert_eq!(observed_cleanups.load(Ordering::SeqCst), 0);
+            assert_eq!(observed_cleanups.load_seq_cst(), 0);
             assert!(
                 staged
                     .check_publish_version(Some(&source_version.into()), &required)
@@ -676,9 +675,9 @@ fn test_changed_tree_version_blocks_required_publish_and_keeps_cleanup_owner() {
             assert_eq!(rejection.request.validated_version, Some(source_version.into()));
         }
     );
-    assert_eq!(preparations.load(Ordering::SeqCst), 1);
-    assert_eq!(effects.load(Ordering::SeqCst), 0);
-    assert_eq!(cleanups.load(Ordering::SeqCst), 1);
+    assert_eq!(preparations.load_seq_cst(), 1);
+    assert_eq!(effects.load_seq_cst(), 0);
+    assert_eq!(cleanups.load_seq_cst(), 1);
 }
 
 #[test]
@@ -736,7 +735,7 @@ fn test_publication_releases_cleanup_only_after_consistent_success() {
         move || {
             let counted = Arc::clone(&counted);
             Box::pin(async move {
-                counted.fetch_add(1, Ordering::SeqCst);
+                counted.seq_cst().fetch_add(1);
                 Ok(())
             })
         },
@@ -753,7 +752,7 @@ fn test_publication_releases_cleanup_only_after_consistent_success() {
                 durable: false,
             };
             assert!(staged.publication_succeeded(&partial, &required).is_err());
-            assert_eq!(observed_cleanups.load(Ordering::SeqCst), 0);
+            assert_eq!(observed_cleanups.load_seq_cst(), 0);
 
             let complete = TreePublishOutcome {
                 entries_published: 1,
@@ -763,11 +762,11 @@ fn test_publication_releases_cleanup_only_after_consistent_success() {
                 durable: true,
             };
             assert!(staged.publication_succeeded(&complete, &required).is_ok());
-            assert_eq!(observed_cleanups.load(Ordering::SeqCst), 0);
+            assert_eq!(observed_cleanups.load_seq_cst(), 0);
         }
     );
     assert!(settlement.all_released());
-    assert_eq!(cleanups.load(Ordering::SeqCst), 0);
+    assert_eq!(cleanups.load_seq_cst(), 0);
 }
 
 #[test]
@@ -781,7 +780,7 @@ fn test_unsuccessful_publication_releases_staged_resource_during_settlement() {
         move || {
             let counted = Arc::clone(&counted);
             Box::pin(async move {
-                counted.fetch_add(1, Ordering::SeqCst);
+                counted.seq_cst().fetch_add(1);
                 Ok(())
             })
         },
@@ -801,5 +800,5 @@ fn test_unsuccessful_publication_releases_staged_resource_during_settlement() {
         }
     );
     assert!(settlement.all_released());
-    assert_eq!(cleanups.load(Ordering::SeqCst), 1);
+    assert_eq!(cleanups.load_seq_cst(), 1);
 }

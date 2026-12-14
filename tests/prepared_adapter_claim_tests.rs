@@ -8,8 +8,6 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::SyncSender;
@@ -17,6 +15,7 @@ use std::task::Context;
 use std::task::Poll;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FsOperationFailure;
 use qubit_fs::FsOwnedReadRequest;
 use qubit_fs::Path;
@@ -102,7 +101,7 @@ impl OperationControl for PreparedRead {
 
 impl PreparedExternalOperation<Vec<u8>, FsOperationFailure> for PreparedRead {
     fn bind(&self, _: OperationId) -> Result<(), ExternalBindError> {
-        self.binds.fetch_add(1, Ordering::SeqCst);
+        self.binds.seq_cst().fetch_add(1);
         if self.gate_bind
             && let Some(gate) = &self.gate
             && !gate.pause("bind")
@@ -126,7 +125,7 @@ impl PreparedExternalOperation<Vec<u8>, FsOperationFailure> for PreparedRead {
 
 impl PreparedFsRead for PreparedRead {
     fn take_unclaimed_request(&self) -> Option<FsOwnedReadRequest> {
-        self.take_requests.fetch_add(1, Ordering::SeqCst);
+        self.take_requests.seq_cst().fetch_add(1);
         if self.gate_take
             && let Some(gate) = &self.gate
             && !gate.pause("take")
@@ -188,7 +187,7 @@ fn test_bind_claim_prevents_request_recovery_without_waiting_for_provider() {
     bind_result.unwrap();
     assert_eq!(recovered.unwrap().expect("recovery completion stage"), None);
     assert_eq!(
-        prepared.take_requests.load(Ordering::SeqCst),
+        prepared.take_requests.load_seq_cst(),
         0,
         "provider take callback ran after bind claimed"
     );
@@ -239,11 +238,11 @@ fn test_request_recovery_claim_rejects_bind_before_provider_callback() {
     );
     assert!(bind_result.expect("bind attempt after take claim").is_err());
     assert_eq!(
-        prepared.binds.load(Ordering::SeqCst),
+        prepared.binds.load_seq_cst(),
         0,
         "provider bind callback ran after take claimed"
     );
-    assert_eq!(prepared.take_requests.load(Ordering::SeqCst), 1);
+    assert_eq!(prepared.take_requests.load_seq_cst(), 1);
     assert_eq!(
         taken.expect("take completion stage").unwrap().path.as_str(),
         "/take-window"
@@ -273,7 +272,7 @@ fn test_rejected_bind_rolls_back_and_keeps_request_recoverable() {
     assert!(PreparedExternalOperation::bind(adapter.as_ref(), fresh_operation_id()).is_err());
     assert_eq!(adapter.take_request().unwrap().path.as_str(), "/claim-contract");
     assert!(PreparedExternalOperation::bind(adapter.as_ref(), fresh_operation_id()).is_err());
-    assert_eq!(prepared.binds.load(Ordering::SeqCst), 1);
+    assert_eq!(prepared.binds.load_seq_cst(), 1);
 }
 
 #[test]
@@ -282,7 +281,7 @@ fn test_successful_bind_prevents_recovery_and_repeated_provider_claim() {
     PreparedExternalOperation::bind(adapter.as_ref(), fresh_operation_id()).unwrap();
     assert!(adapter.take_request().is_none());
     assert!(PreparedExternalOperation::bind(adapter.as_ref(), fresh_operation_id()).is_err());
-    assert_eq!(prepared.binds.load(Ordering::SeqCst), 1);
+    assert_eq!(prepared.binds.load_seq_cst(), 1);
 }
 
 macro_rules! mutation_claim_contract {
@@ -310,7 +309,7 @@ macro_rules! mutation_claim_contract {
 
         impl PreparedExternalOperation<$output, FsOperationFailure> for $prepared {
             fn bind(&self, _: OperationId) -> Result<(), ExternalBindError> {
-                self.binds.fetch_add(1, Ordering::SeqCst);
+                self.binds.seq_cst().fetch_add(1);
                 Ok(())
             }
             fn activate(self: Arc<Self>, _: OperationScope) -> Result<(), ExecutionFailure> {
@@ -324,7 +323,7 @@ macro_rules! mutation_claim_contract {
 
         impl $spi for $prepared {
             fn take_unclaimed_request(&self) -> Option<$request> {
-                self.request_reads.fetch_add(1, Ordering::SeqCst);
+                self.request_reads.seq_cst().fetch_add(1);
                 None
             }
             fn install_effect_reservation(&self, reservation: FsEffectReservation) -> Result<(), FsEffectReservation> {
@@ -343,8 +342,8 @@ macro_rules! mutation_claim_contract {
             PreparedExternalOperation::bind(&adapter, fresh_operation_id()).unwrap();
             assert!(adapter.take_request().is_none());
             assert!(PreparedExternalOperation::bind(&adapter, fresh_operation_id()).is_err());
-            assert_eq!(prepared.binds.load(Ordering::SeqCst), 1);
-            assert_eq!(prepared.request_reads.load(Ordering::SeqCst), 0);
+            assert_eq!(prepared.binds.load_seq_cst(), 1);
+            assert_eq!(prepared.request_reads.load_seq_cst(), 0);
         }
     };
 }

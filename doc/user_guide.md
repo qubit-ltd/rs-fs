@@ -2,7 +2,7 @@
 
 [简体中文](user_guide.zh_CN.md) | English
 
-This guide describes `qubit-fs` `0.4` for Rust 1.94 and later. It is for
+This guide describes `qubit-fs` `0.4` for Rust 1.100.1 and later. It is for
 applications that publish reports through a configured filesystem and need to
 retain recovery facts when a write, copy, or cancellation does not complete
 normally.

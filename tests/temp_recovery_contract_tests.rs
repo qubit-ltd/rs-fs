@@ -13,8 +13,7 @@ use std::future::Future;
 #[cfg(feature = "async")]
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 #[cfg(feature = "async")]
 use std::task::Context;
 #[cfg(feature = "async")]
@@ -101,18 +100,18 @@ impl ResidualProbe {
 
 impl TempResourceSpi for ResidualProbe {
     fn persist(&mut self, request: PersistRequest<'_>) -> Result<PersistOutcome, SpiPersistFailure> {
-        self.persist_calls.fetch_add(1, Ordering::SeqCst);
+        self.persist_calls.seq_cst().fetch_add(1);
         Ok(self.outcome(request.target()))
     }
 
     fn keep(&mut self) -> Result<PersistOutcome, SpiPersistFailure> {
-        self.keep_calls.fetch_add(1, Ordering::SeqCst);
+        self.keep_calls.seq_cst().fetch_add(1);
         let target = self.keep_target();
         Ok(self.outcome(&target))
     }
 
     fn cleanup(&mut self) -> FsResult<()> {
-        let attempt = self.cleanup_calls.fetch_add(1, Ordering::SeqCst);
+        let attempt = self.cleanup_calls.seq_cst().fetch_add(1);
         if self.fail_cleanup_once && attempt == 0 {
             Err(FsError::new(
                 FsErrorKind::Io,
@@ -129,7 +128,7 @@ impl TempResourceSpi for ResidualProbe {
 impl AsyncTempResourceSpi for ResidualProbe {
     fn cleanup<'a>(self: Pin<&'a mut Self>) -> SpiFuture<'a, FsResult<()>> {
         Box::pin(async move {
-            self.get_mut().cleanup_calls.fetch_add(1, Ordering::SeqCst);
+            self.get_mut().cleanup_calls.seq_cst().fetch_add(1);
             Ok(())
         })
     }
@@ -137,7 +136,7 @@ impl AsyncTempResourceSpi for ResidualProbe {
     fn keep<'a>(self: Pin<&'a mut Self>) -> SpiFuture<'a, Result<PersistOutcome, SpiPersistFailure>> {
         Box::pin(async move {
             let this = self.get_mut();
-            this.keep_calls.fetch_add(1, Ordering::SeqCst);
+            this.keep_calls.seq_cst().fetch_add(1);
             let target = this.keep_target();
             Ok(this.outcome(&target))
         })
@@ -149,7 +148,7 @@ impl AsyncTempResourceSpi for ResidualProbe {
     ) -> SpiFuture<'a, Result<PersistOutcome, SpiPersistFailure>> {
         Box::pin(async move {
             let this = self.get_mut();
-            this.persist_calls.fetch_add(1, Ordering::SeqCst);
+            this.persist_calls.seq_cst().fetch_add(1);
             Ok(this.outcome(request.target()))
         })
     }
@@ -366,7 +365,7 @@ fn test_provider_open_failure_retains_recoverable_temp_session() {
             recovery.cleanup().expect_err("first cleanup attempt fails").kind()
         );
         recovery.cleanup().expect("cleanup can be retried");
-        assert_eq!(2, cleanup_calls.load(Ordering::SeqCst));
+        assert_eq!(2, cleanup_calls.load_seq_cst());
     }
 }
 
@@ -487,7 +486,7 @@ fn test_sync_temp_handles_preserve_residual_persist_and_keep_outcomes() {
                 state
             );
             assert_eq!(PersistCleanupState::ResidualTemporaryContainer, outcome.cleanup_state());
-            assert_eq!(0, cleanup_calls.load(Ordering::SeqCst));
+            assert_eq!(0, cleanup_calls.load_seq_cst());
         }
     }
 }
@@ -577,7 +576,7 @@ fn test_async_temp_handles_preserve_residual_persist_and_keep_outcomes() {
                 state
             );
             assert_eq!(PersistCleanupState::ResidualTemporaryContainer, outcome.cleanup_state());
-            assert_eq!(0, cleanup_calls.load(Ordering::SeqCst));
+            assert_eq!(0, cleanup_calls.load_seq_cst());
         }
     }
 }
@@ -617,9 +616,9 @@ fn test_async_temp_invalid_state_context_preserves_current_and_published_targets
     assert_eq!(Some("residual-probe"), file_cleanup.provider());
     assert_eq!(None, file_cleanup.target());
     assert_eq!(FsOperation::CleanupTemp, file_cleanup.operation());
-    assert_eq!(1, persist_calls.load(Ordering::SeqCst));
-    assert_eq!(0, cleanup_calls.load(Ordering::SeqCst));
-    assert_eq!(0, keep_calls.load(Ordering::SeqCst));
+    assert_eq!(1, persist_calls.load_seq_cst());
+    assert_eq!(0, cleanup_calls.load_seq_cst());
+    assert_eq!(0, keep_calls.load_seq_cst());
 
     let mut directory = poll_ready(filesystem.create_temp_directory(TempOptions::default())).expect("temp dir");
     poll_ready(directory.persist(&published_target, PersistOptions::default())).expect("publish directory A");
@@ -638,9 +637,9 @@ fn test_async_temp_invalid_state_context_preserves_current_and_published_targets
     assert_eq!(Some("residual-probe"), directory_cleanup.provider());
     assert_eq!(None, directory_cleanup.target());
     assert_eq!(FsOperation::CleanupTemp, directory_cleanup.operation());
-    assert_eq!(2, persist_calls.load(Ordering::SeqCst));
-    assert_eq!(0, cleanup_calls.load(Ordering::SeqCst));
-    assert_eq!(0, keep_calls.load(Ordering::SeqCst));
+    assert_eq!(2, persist_calls.load_seq_cst());
+    assert_eq!(0, cleanup_calls.load_seq_cst());
+    assert_eq!(0, keep_calls.load_seq_cst());
 }
 
 #[test]

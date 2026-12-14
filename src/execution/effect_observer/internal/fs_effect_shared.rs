@@ -176,8 +176,7 @@ fn remove_waiter(waiters: &mut Vec<FsEffectWaiter>, id: &Arc<()>) -> Option<FsEf
 mod tests {
     use std::sync::Arc;
     use std::sync::Weak;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Wake;
     use std::task::Waker;
 
@@ -195,7 +194,7 @@ mod tests {
             if let Some(shared) = self.shared.upgrade()
                 && shared.wakers.try_lock().is_err()
             {
-                self.callbacks_under_lock.fetch_add(1, Ordering::SeqCst);
+                self.callbacks_under_lock.seq_cst().fetch_add(1);
             }
         }
     }
@@ -231,11 +230,11 @@ mod tests {
 
     impl Wake for PublishOnDrop {
         fn wake(self: Arc<Self>) {
-            self.wake_calls.fetch_add(1, Ordering::SeqCst);
+            self.wake_calls.seq_cst().fetch_add(1);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.wake_calls.fetch_add(1, Ordering::SeqCst);
+            self.wake_calls.seq_cst().fetch_add(1);
         }
     }
 
@@ -247,7 +246,7 @@ mod tests {
             if shared.wakers.try_lock().is_err() {
                 return;
             }
-            self.published.fetch_add(1, Ordering::SeqCst);
+            self.published.seq_cst().fetch_add(1);
             shared.publish(FsEffectFact::State(FsEffectState::Applied));
         }
     }
@@ -256,11 +255,11 @@ mod tests {
 
     impl Wake for CountingWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -277,18 +276,18 @@ mod tests {
 
         let replacement = lock_checking_waker(&shared, &callbacks_under_lock);
         shared.register_waiter(&id, &replacement).unwrap();
-        assert_eq!(callbacks_under_lock.load(Ordering::SeqCst), 0);
+        assert_eq!(callbacks_under_lock.load_seq_cst(), 0);
 
         drop(replacement);
         shared.unregister_waiter(&id);
-        assert_eq!(callbacks_under_lock.load(Ordering::SeqCst), 0);
+        assert_eq!(callbacks_under_lock.load_seq_cst(), 0);
 
         let waker = lock_checking_waker(&shared, &callbacks_under_lock);
         let wake_id = Arc::new(());
         shared.register_waiter(&wake_id, &waker).unwrap();
         drop(waker);
         shared.publish(FsEffectFact::State(FsEffectState::Applied));
-        assert_eq!(callbacks_under_lock.load(Ordering::SeqCst), 0);
+        assert_eq!(callbacks_under_lock.load_seq_cst(), 0);
     }
 
     #[test]
@@ -316,7 +315,7 @@ mod tests {
         // while cancellation is still in progress, and must wake the survivor.
         shared.unregister_waiter(&cancelled_id);
 
-        assert_eq!(published.load(Ordering::SeqCst), 1);
-        assert_eq!(active_wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(published.load_seq_cst(), 1);
+        assert_eq!(active_wakes.load_seq_cst(), 1);
     }
 }

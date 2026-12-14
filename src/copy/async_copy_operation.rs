@@ -510,8 +510,7 @@ mod tests {
     use std::io::Result as IoResult;
     use std::pin::Pin;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
@@ -743,7 +742,7 @@ mod tests {
             count: usize,
         ) -> Poll<IoResult<usize>> {
             let this = self.get_mut();
-            let attempts = this.calls.writes.fetch_add(1, Ordering::SeqCst);
+            let attempts = this.calls.writes.seq_cst().fetch_add(1);
             if this.write_pending_once && attempts == 0 {
                 cx.waker().wake_by_ref();
                 return Poll::Pending;
@@ -762,7 +761,7 @@ mod tests {
         }
         fn poll_flush(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<IoResult<()>> {
             let this = self.as_mut().get_mut();
-            this.calls.flushes.fetch_add(1, Ordering::SeqCst);
+            this.calls.flushes.seq_cst().fetch_add(1);
             if matches!(this.suspend_at, SuspendAt::Flush) && !this.flush_pending {
                 this.flush_pending = true;
                 Poll::Pending
@@ -774,7 +773,7 @@ mod tests {
     impl AsyncFileWriteSession for StageWriter {
         fn commit_async<'a>(mut self: Pin<&'a mut Self>) -> SpiFuture<'a, Result<WriteOutcome, WriteFailure>> {
             let this = self.as_mut().get_mut();
-            this.calls.commits.fetch_add(1, Ordering::SeqCst);
+            this.calls.commits.seq_cst().fetch_add(1);
             let fail = this.fail_commit;
             let skip = this.skip_commit;
             let suspend = matches!(this.suspend_at, SuspendAt::Commit) || skip;
@@ -805,7 +804,7 @@ mod tests {
         }
         fn abort_async<'a>(self: Pin<&'a mut Self>) -> SpiFuture<'a, FsResult<WriteAbortOutcome>> {
             let this = self.get_mut();
-            this.calls.aborts.fetch_add(1, Ordering::SeqCst);
+            this.calls.aborts.seq_cst().fetch_add(1);
             let outcome = this.abort_outcome;
             Box::pin(async move {
                 advance_clock();
@@ -1060,10 +1059,10 @@ mod tests {
         drop(future);
         assert_eq!(FsErrorKind::ResourceLimitExceeded, failure.error().kind());
         assert_eq!(1, failure.partial_stats().bytes);
-        assert_eq!(1, calls.writes.load(Ordering::SeqCst));
-        assert_eq!(0, calls.flushes.load(Ordering::SeqCst));
-        assert_eq!(0, calls.commits.load(Ordering::SeqCst));
-        assert_eq!(0, calls.aborts.load(Ordering::SeqCst));
+        assert_eq!(1, calls.writes.load_seq_cst());
+        assert_eq!(0, calls.flushes.load_seq_cst());
+        assert_eq!(0, calls.commits.load_seq_cst());
+        assert_eq!(0, calls.aborts.load_seq_cst());
         assert_eq!(0, failure.partial_stats().files);
         assert!(operation.has_recovery());
     }
@@ -1087,10 +1086,10 @@ mod tests {
         drop(future);
         assert_eq!(FsErrorKind::ResourceLimitExceeded, failure.error().kind());
         assert_eq!(1, failure.partial_stats().bytes);
-        assert_eq!(2, calls.writes.load(Ordering::SeqCst));
-        assert_eq!(0, calls.flushes.load(Ordering::SeqCst));
-        assert_eq!(0, calls.commits.load(Ordering::SeqCst));
-        assert_eq!(0, calls.aborts.load(Ordering::SeqCst));
+        assert_eq!(2, calls.writes.load_seq_cst());
+        assert_eq!(0, calls.flushes.load_seq_cst());
+        assert_eq!(0, calls.commits.load_seq_cst());
+        assert_eq!(0, calls.aborts.load_seq_cst());
         assert!(operation.has_recovery());
     }
 
@@ -1111,10 +1110,10 @@ mod tests {
             _ => panic!("short writes should complete without a deadline"),
         };
         assert_eq!(4, outcome.stats().bytes);
-        assert_eq!(4, calls.writes.load(Ordering::SeqCst));
-        assert_eq!(1, calls.flushes.load(Ordering::SeqCst));
-        assert_eq!(1, calls.commits.load(Ordering::SeqCst));
-        assert_eq!(0, calls.aborts.load(Ordering::SeqCst));
+        assert_eq!(4, calls.writes.load_seq_cst());
+        assert_eq!(1, calls.flushes.load_seq_cst());
+        assert_eq!(1, calls.commits.load_seq_cst());
+        assert_eq!(0, calls.aborts.load_seq_cst());
     }
 
     #[test]
@@ -1140,10 +1139,10 @@ mod tests {
             source.downcast_ref::<std::io::Error>().map(std::io::Error::kind),
         );
         assert_eq!(0, failure.partial_stats().bytes);
-        assert_eq!(1, calls.writes.load(Ordering::SeqCst));
-        assert_eq!(0, calls.flushes.load(Ordering::SeqCst));
-        assert_eq!(0, calls.commits.load(Ordering::SeqCst));
-        assert_eq!(0, calls.aborts.load(Ordering::SeqCst));
+        assert_eq!(1, calls.writes.load_seq_cst());
+        assert_eq!(0, calls.flushes.load_seq_cst());
+        assert_eq!(0, calls.commits.load_seq_cst());
+        assert_eq!(0, calls.aborts.load_seq_cst());
         assert!(operation.has_recovery());
     }
 
@@ -1164,10 +1163,10 @@ mod tests {
         };
         assert_eq!(FsErrorKind::Io, failure.error().kind());
         assert_eq!(0, failure.partial_stats().bytes);
-        assert_eq!(1, calls.writes.load(Ordering::SeqCst));
-        assert_eq!(0, calls.flushes.load(Ordering::SeqCst));
-        assert_eq!(0, calls.commits.load(Ordering::SeqCst));
-        assert_eq!(0, calls.aborts.load(Ordering::SeqCst));
+        assert_eq!(1, calls.writes.load_seq_cst());
+        assert_eq!(0, calls.flushes.load_seq_cst());
+        assert_eq!(0, calls.commits.load_seq_cst());
+        assert_eq!(0, calls.aborts.load_seq_cst());
     }
 
     #[test]
@@ -1182,7 +1181,7 @@ mod tests {
         let mut future = Box::pin(operation.execute());
         let mut context = Context::from_waker(Waker::noop());
         assert!(future.as_mut().poll(&mut context).is_pending());
-        assert_eq!(64, calls.writes.load(Ordering::SeqCst));
+        assert_eq!(64, calls.writes.load_seq_cst());
         loop {
             match future.as_mut().poll(&mut context) {
                 Poll::Pending => continue,
@@ -1193,6 +1192,6 @@ mod tests {
                 Poll::Ready(Err(failure)) => panic!("copy failed: {}", failure.error()),
             }
         }
-        assert_eq!(65, calls.writes.load(Ordering::SeqCst));
+        assert_eq!(65, calls.writes.load_seq_cst());
     }
 }

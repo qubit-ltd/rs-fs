@@ -14,8 +14,7 @@ use std::io::Cursor;
 #[cfg(feature = "async")]
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 #[cfg(feature = "async")]
 use std::task::Context;
 #[cfg(feature = "async")]
@@ -101,7 +100,7 @@ impl FileSystemSpi for MetadataProvider {
         Err(unexpected_stat())
     }
     fn open_reader(&self, request: OpenReaderRequest<'_>) -> FsResult<OpenedReader> {
-        self.opens.fetch_add(1, Ordering::SeqCst);
+        self.opens.seq_cst().fetch_add(1);
         Ok(OpenedReader::new(
             self.info(request.path()),
             Box::new(Cursor::new(vec![7; self.length])),
@@ -144,7 +143,7 @@ impl AsyncFileSystemSpi for MetadataProvider {
         Box::pin(async { Err(unexpected_stat()) })
     }
     fn open_reader<'a>(&'a self, request: OpenReaderRequest<'a>) -> SpiFuture<'a, FsResult<OpenedAsyncReader>> {
-        self.opens.fetch_add(1, Ordering::SeqCst);
+        self.opens.seq_cst().fetch_add(1);
         Box::pin(async move {
             Ok(OpenedAsyncReader::new(
                 self.info(request.path()),
@@ -172,7 +171,7 @@ fn test_read_all_rejects_unrepresentable_sentinel_before_open() {
         )
         .expect_err("usize::MAX cannot represent the overflow sentinel");
     assert_eq!(error.kind(), FsErrorKind::ResourceLimitExceeded);
-    assert_eq!(0, opens.load(Ordering::SeqCst));
+    assert_eq!(0, opens.load_seq_cst());
 }
 
 /// Async readers reject the same unrepresentable sentinel before provider I/O.
@@ -190,7 +189,7 @@ fn test_async_read_all_rejects_unrepresentable_sentinel_before_open() {
     let error = common::poll_support::ready(fs.read_all(&path, ReadOptions::default(), usize::MAX))
         .expect_err("usize::MAX cannot represent the overflow sentinel");
     assert_eq!(error.kind(), FsErrorKind::ResourceLimitExceeded);
-    assert_eq!(0, opens.load(Ordering::SeqCst));
+    assert_eq!(0, opens.load_seq_cst());
 }
 
 /// A stale overestimate cannot reject a stream that fits the caller's limit.

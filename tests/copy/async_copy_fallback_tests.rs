@@ -10,8 +10,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -82,7 +81,7 @@ struct FairnessWake(AtomicUsize);
 
 impl Wake for FairnessWake {
     fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 
@@ -107,7 +106,7 @@ fn test_async_copy_fairness_complete_and_short_reads() {
         let progress = probe.written_bytes().len();
         assert!(progress > 0 && progress < input.len());
         assert_eq!(0, probe.writer_commits());
-        assert!(wake.0.load(Ordering::SeqCst) > 0);
+        assert!(wake.0.load_seq_cst() > 0);
         let outcome = ready_repoll(future).expect("copy completes after repoll");
         assert_eq!(input.len() as u64, outcome.stats().bytes);
         assert_eq!(input, probe.written_bytes());

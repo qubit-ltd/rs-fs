@@ -11,12 +11,11 @@
 use std::sync::Arc;
 use std::sync::Barrier;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_fs::AsyncFsOperation;
 use qubit_fs::FsEffectFact;
 use qubit_fs::FsEffectSlotPool;
@@ -241,14 +240,14 @@ fn test_request_is_recoverable_only_while_unclaimed() {
     let (adapter, counters) = lifecycle_adapter("/recover", false, None);
     let request = adapter.take_request().expect("unclaimed request is recoverable");
     assert_eq!(request.path.as_str(), "/recover");
-    assert_eq!(counters.unclaimed_request_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(counters.unclaimed_request_reads.load_seq_cst(), 1);
 
     let id = fresh_operation_id();
     let (bound, counters) = lifecycle_adapter("/bound", false, None);
     PreparedExternalOperation::bind(bound.as_ref(), id).unwrap();
     assert!(bound.take_request().is_none());
-    assert_eq!(counters.unclaimed_request_reads.load(Ordering::SeqCst), 0);
-    assert_eq!(counters.abandons.load(Ordering::SeqCst), 0);
+    assert_eq!(counters.unclaimed_request_reads.load_seq_cst(), 0);
+    assert_eq!(counters.abandons.load_seq_cst(), 0);
 }
 
 #[test]
@@ -266,9 +265,9 @@ fn test_post_bind_pre_activation_submit_error_preserves_existing_claim() {
     };
     assert_eq!(reason, AdmissionError::AlreadyBound);
     assert!(returned.take_request().is_none());
-    assert_eq!(counters.binds.load(Ordering::SeqCst), 1);
-    assert_eq!(counters.activations.load(Ordering::SeqCst), 0);
-    assert_eq!(counters.abandons.load(Ordering::SeqCst), 0);
+    assert_eq!(counters.binds.load_seq_cst(), 1);
+    assert_eq!(counters.activations.load_seq_cst(), 0);
+    assert_eq!(counters.abandons.load_seq_cst(), 0);
 }
 
 #[test]
@@ -278,9 +277,9 @@ fn test_bound_but_not_activated_task_is_abandoned_exactly_once() {
     PreparedExternalOperation::bind(adapter.as_ref(), id).unwrap();
     Arc::clone(&adapter).abandon();
     Arc::clone(&adapter).abandon();
-    assert_eq!(counters.binds.load(Ordering::SeqCst), 1);
-    assert_eq!(counters.activations.load(Ordering::SeqCst), 0);
-    assert_eq!(counters.abandons.load(Ordering::SeqCst), 1);
+    assert_eq!(counters.binds.load_seq_cst(), 1);
+    assert_eq!(counters.activations.load_seq_cst(), 0);
+    assert_eq!(counters.abandons.load_seq_cst(), 1);
 }
 
 #[test]
@@ -295,8 +294,8 @@ fn test_activation_failure_never_falls_back_to_abandon() {
         OperationOutcome::ExecutionFailed(_)
     ));
     Arc::clone(&adapter).abandon();
-    assert_eq!(counters.activations.load(Ordering::SeqCst), 1);
-    assert_eq!(counters.abandons.load(Ordering::SeqCst), 0);
+    assert_eq!(counters.activations.load_seq_cst(), 1);
+    assert_eq!(counters.abandons.load_seq_cst(), 0);
 }
 
 #[test]
@@ -330,10 +329,10 @@ fn test_drain_during_gated_bind_activates_the_claimed_operation() {
         matches!(outcome, OperationOutcome::Succeeded(ref value) if value.as_slice() == [9]),
         "outcome: {outcome:?}"
     );
-    assert_eq!(counters.binds.load(Ordering::SeqCst), 1);
-    assert_eq!(counters.activations.load(Ordering::SeqCst), 1);
-    assert_eq!(counters.abandons.load(Ordering::SeqCst), 0);
-    assert_eq!(counters.unclaimed_request_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(counters.binds.load_seq_cst(), 1);
+    assert_eq!(counters.activations.load_seq_cst(), 1);
+    assert_eq!(counters.abandons.load_seq_cst(), 0);
+    assert_eq!(counters.unclaimed_request_reads.load_seq_cst(), 0);
     let _report = shutdown.wait().unwrap();
 }
 
@@ -434,8 +433,8 @@ impl OperationControl for LifecyclePrepared {
     fn request_stop(&self, _: StopReason) {}
     fn snapshot(&self) -> ChildSnapshot {
         let operation_id = self.operation_id.lock().unwrap().expect("binding precedes observation");
-        let completed = self.completed.load(Ordering::SeqCst);
-        let abandoned = self.abandoned.load(Ordering::SeqCst);
+        let completed = self.completed.load_seq_cst();
+        let abandoned = self.abandoned.load_seq_cst();
         let final_fact = completed || abandoned;
         let kind = if abandoned {
             ChildOutcomeKind::Stopped
@@ -462,8 +461,8 @@ impl OperationControl for LifecyclePrepared {
     }
     fn poll_outcome(&self, _: &mut Context<'_>) -> Poll<ChildOutcomeSummary> {
         let operation_id = self.operation_id.lock().unwrap().expect("binding precedes observation");
-        if self.completed.load(Ordering::SeqCst) || self.abandoned.load(Ordering::SeqCst) {
-            let stopped = self.abandoned.load(Ordering::SeqCst);
+        if self.completed.load_seq_cst() || self.abandoned.load_seq_cst() {
+            let stopped = self.abandoned.load_seq_cst();
             let kind = if stopped {
                 ChildOutcomeKind::Stopped
             } else {
@@ -481,7 +480,7 @@ impl OperationControl for LifecyclePrepared {
     }
     fn poll_release(&self, _: &mut Context<'_>) -> Poll<ChildRelease> {
         let operation_id = self.operation_id.lock().unwrap().expect("binding precedes observation");
-        if self.completed.load(Ordering::SeqCst) || self.abandoned.load(Ordering::SeqCst) {
+        if self.completed.load_seq_cst() || self.abandoned.load_seq_cst() {
             Poll::Ready(ChildRelease {
                 operation_id,
                 confirmed_at: None,
@@ -492,7 +491,7 @@ impl OperationControl for LifecyclePrepared {
     }
     fn poll_settlement(&self, _: &mut Context<'_>) -> Poll<Arc<SettlementReport>> {
         let operation_id = self.operation_id.lock().unwrap().expect("binding precedes observation");
-        if self.completed.load(Ordering::SeqCst) || self.abandoned.load(Ordering::SeqCst) {
+        if self.completed.load_seq_cst() || self.abandoned.load_seq_cst() {
             Poll::Ready(Arc::new(empty_settlement(operation_id)))
         } else {
             Poll::Pending
@@ -501,7 +500,7 @@ impl OperationControl for LifecyclePrepared {
 }
 impl PreparedExternalOperation<Vec<u8>, FsOperationFailure> for LifecyclePrepared {
     fn bind(&self, id: OperationId) -> Result<(), ExternalBindError> {
-        self.counters.binds.fetch_add(1, Ordering::SeqCst);
+        self.counters.binds.seq_cst().fetch_add(1);
         *self.operation_id.lock().unwrap() = Some(id);
         if let Some(gate) = &self.gate {
             gate.entered.wait();
@@ -510,7 +509,7 @@ impl PreparedExternalOperation<Vec<u8>, FsOperationFailure> for LifecyclePrepare
         Ok(())
     }
     fn activate(self: Arc<Self>, _: OperationScope) -> Result<(), ExecutionFailure> {
-        self.counters.activations.fetch_add(1, Ordering::SeqCst);
+        self.counters.activations.seq_cst().fetch_add(1);
         if self.activation_fails {
             let operation_id = self.operation_id.lock().unwrap().expect("bind precedes activation");
             return Err(ExecutionFailure {
@@ -520,12 +519,12 @@ impl PreparedExternalOperation<Vec<u8>, FsOperationFailure> for LifecyclePrepare
             });
         }
         *self.outcome.lock().unwrap() = Some(OperationOutcome::Succeeded(vec![9]));
-        self.completed.store(true, Ordering::SeqCst);
+        self.completed.store_seq_cst(true);
         Ok(())
     }
     fn abandon(self: Arc<Self>) {
-        self.counters.abandons.fetch_add(1, Ordering::SeqCst);
-        self.abandoned.store(true, Ordering::SeqCst);
+        self.counters.abandons.seq_cst().fetch_add(1);
+        self.abandoned.store_seq_cst(true);
     }
     fn poll_take_outcome(&self, _: &mut Context<'_>) -> Poll<OperationOutcome<Vec<u8>, FsOperationFailure>> {
         self.outcome.lock().unwrap().take().map_or(Poll::Pending, Poll::Ready)
@@ -533,7 +532,7 @@ impl PreparedExternalOperation<Vec<u8>, FsOperationFailure> for LifecyclePrepare
 }
 impl PreparedFsRead for LifecyclePrepared {
     fn take_unclaimed_request(&self) -> Option<FsOwnedReadRequest> {
-        self.counters.unclaimed_request_reads.fetch_add(1, Ordering::SeqCst);
+        self.counters.unclaimed_request_reads.seq_cst().fetch_add(1);
         self.request.lock().unwrap().take()
     }
 }

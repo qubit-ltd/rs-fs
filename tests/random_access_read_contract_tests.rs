@@ -12,8 +12,7 @@ mod common;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::RwLock;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use qubit_fs::FileSystem;
 use qubit_fs::FsResult;
@@ -106,12 +105,12 @@ impl std::fmt::Display for SourceMarker {
 impl std::error::Error for SourceMarker {}
 impl Drop for Session {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
     }
 }
 impl RandomAccessReadSession for Session {
     fn read_at(&mut self, offset: u64, out: &mut [u8]) -> FsResult<usize> {
-        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.reads.seq_cst().fetch_add(1);
         if self.mode == ReadMode::Error {
             if let Some(first) = out.first_mut() {
                 *first = b'P';
@@ -226,14 +225,14 @@ impl FileSystemSpi for Provider {
         ))
     }
     fn open_reader(&self, request: OpenReaderRequest<'_>) -> FsResult<OpenedReader> {
-        self.path_opens.fetch_add(1, Ordering::SeqCst);
+        self.path_opens.seq_cst().fetch_add(1);
         let bytes = self.current.read().unwrap().to_vec();
         let info = OpenedFileInfo::new(FileSystemId::new(ID).unwrap(), request.path().clone())
             .with_metadata(FileMetadata::new(FileKind::File));
         Ok(OpenedReader::new(info, Box::new(Cursor::new(bytes))))
     }
     fn open_random_access_reader(&self, request: OpenReaderRequest<'_>) -> FsResult<OpenedRandomAccessReader> {
-        self.random_opens.fetch_add(1, Ordering::SeqCst);
+        self.random_opens.seq_cst().fetch_add(1);
         let bytes = self.current.read().unwrap().clone();
         let path = request.path().clone();
         let info = match self.metadata {
@@ -283,7 +282,7 @@ fn test_path_replacement_splits_legacy_reads_but_session_stays_on_opened_object(
     old_b.read_fully(&mut b).unwrap();
     assert_eq!(*b"A", a);
     assert_eq!(*b"B", b);
-    assert_eq!(2, provider.path_opens.load(Ordering::SeqCst));
+    assert_eq!(2, provider.path_opens.load_seq_cst());
 
     *provider.current.write().unwrap() = Arc::from(&b"AAAAAA"[..]);
     let mut reader = filesystem
@@ -296,8 +295,8 @@ fn test_path_replacement_splits_legacy_reads_but_session_stays_on_opened_object(
     assert_eq!(2, reader.read_at(4, &mut second).unwrap());
     assert_eq!(*b"AA", first);
     assert_eq!(*b"AA", second);
-    assert_eq!(1, provider.random_opens.load(Ordering::SeqCst));
-    assert_eq!(2, provider.path_opens.load(Ordering::SeqCst));
+    assert_eq!(1, provider.random_opens.load_seq_cst());
+    assert_eq!(2, provider.path_opens.load_seq_cst());
 }
 
 #[test]
@@ -313,7 +312,7 @@ fn test_unsupported_operation_and_open_options_are_rejected_before_spi() {
     assert_eq!(FsOperation::OpenReader, error.operation());
     assert_eq!(Some(&path), error.path());
     assert_eq!(Some("fixture"), error.provider());
-    assert_eq!(0, unsupported.random_opens.load(Ordering::SeqCst));
+    assert_eq!(0, unsupported.random_opens.load_seq_cst());
 
     let provider = Provider::new();
     let fs = provider.filesystem();
@@ -322,7 +321,7 @@ fn test_unsupported_operation_and_open_options_are_rejected_before_spi() {
         .unwrap();
     assert_eq!(6, zero_offset.len());
     drop(zero_offset);
-    assert_eq!(1, provider.random_opens.load(Ordering::SeqCst));
+    assert_eq!(1, provider.random_opens.load_seq_cst());
     for (options, kind) in [
         (ReadOptions::default().with_length(Some(3)), FsErrorKind::InvalidOptions),
         (
@@ -339,7 +338,7 @@ fn test_unsupported_operation_and_open_options_are_rejected_before_spi() {
         assert_eq!(FsOperation::OpenReader, error.operation());
         assert_eq!(Some(&path), error.path());
         assert_eq!(Some("fixture"), error.provider());
-        assert_eq!(1, provider.random_opens.load(Ordering::SeqCst));
+        assert_eq!(1, provider.random_opens.load_seq_cst());
     }
     let error = fs
         .open_random_access_reader(&Path::parse("relative").unwrap(), ReadOptions::default())
@@ -348,7 +347,7 @@ fn test_unsupported_operation_and_open_options_are_rejected_before_spi() {
     assert_eq!(FsOperation::OpenReader, error.operation());
     assert_eq!(Some("relative"), error.path().map(Path::as_str));
     assert_eq!(Some("fixture"), error.provider());
-    assert_eq!(1, provider.random_opens.load(Ordering::SeqCst));
+    assert_eq!(1, provider.random_opens.load_seq_cst());
 }
 
 #[test]
@@ -378,7 +377,7 @@ fn test_invalid_open_envelopes_drop_session_and_preserve_contract_context() {
         assert_eq!(expected_operation, error.operation());
         assert_eq!(Some("/same"), error.path().map(Path::as_str));
         assert_eq!(Some("fixture"), error.provider());
-        assert_eq!(1, provider.drops.load(Ordering::SeqCst));
+        assert_eq!(1, provider.drops.load_seq_cst());
     }
 }
 
@@ -408,10 +407,10 @@ fn test_object_key_random_access_uses_known_length_and_stays_on_opened_object() 
     assert_eq!(4, reader.read_at(7, &mut second).unwrap());
     assert_eq!(*b"object", first);
     assert_eq!(*b"data", second);
-    assert_eq!(1, provider.random_opens.load(Ordering::SeqCst));
-    assert_eq!(0, provider.path_opens.load(Ordering::SeqCst));
+    assert_eq!(1, provider.random_opens.load_seq_cst());
+    assert_eq!(0, provider.path_opens.load_seq_cst());
     drop(reader);
-    assert_eq!(1, provider.drops.load(Ordering::SeqCst));
+    assert_eq!(1, provider.drops.load_seq_cst());
 }
 
 #[test]
@@ -426,10 +425,10 @@ fn test_zero_length_object_returns_zero_without_provider_read() {
         .unwrap();
     assert_eq!(0, reader.len());
     assert_eq!(0, reader.read_at(0, &mut [0; 1]).unwrap());
-    assert_eq!(0, provider.reads.load(Ordering::SeqCst));
-    assert_eq!(1, provider.random_opens.load(Ordering::SeqCst));
+    assert_eq!(0, provider.reads.load_seq_cst());
+    assert_eq!(1, provider.random_opens.load_seq_cst());
     drop(reader);
-    assert_eq!(1, provider.drops.load(Ordering::SeqCst));
+    assert_eq!(1, provider.drops.load_seq_cst());
 }
 
 #[test]
@@ -442,7 +441,7 @@ fn test_reads_clip_eof_allow_short_reads_and_reject_overreport_with_context() {
     assert_eq!(2, reader.read_at(4, &mut tail).unwrap());
     assert_eq!(&b"AA"[..], &tail[..2]);
     drop(reader);
-    assert_eq!(1, provider.drops.load(Ordering::SeqCst));
+    assert_eq!(1, provider.drops.load_seq_cst());
     provider.read_mode = ReadMode::Short;
     let mut reader = provider
         .filesystem()
@@ -516,7 +515,7 @@ fn test_provider_error_context_is_preserved_or_filled_independently() {
         assert_eq!(Some(&target), error.target());
         assert_eq!(Some(&failure_target), error.failure_target());
         assert!(std::error::Error::source(&error).unwrap().is::<SourceMarker>());
-        assert_eq!(1, provider.reads.load(Ordering::SeqCst));
+        assert_eq!(1, provider.reads.load_seq_cst());
     }
 }
 
@@ -531,21 +530,21 @@ fn test_empty_eof_overflow_limit_and_drop_once() {
         .unwrap();
     assert_eq!(0, reader.read_at(0, &mut []).unwrap());
     assert_eq!(0, reader.read_at(6, &mut [0; 1]).unwrap());
-    assert_eq!(0, provider.reads.load(Ordering::SeqCst));
+    assert_eq!(0, provider.reads.load_seq_cst());
     let limit_error = reader.read_at(0, &mut [0; 3]).unwrap_err();
     assert_eq!(FsErrorKind::ResourceLimitExceeded, limit_error.kind());
     assert_eq!(FsOperation::Read, limit_error.operation());
     assert_eq!(Some(&path), limit_error.path());
     assert_eq!(Some("fixture"), limit_error.provider());
-    assert_eq!(0, provider.reads.load(Ordering::SeqCst));
+    assert_eq!(0, provider.reads.load_seq_cst());
     let overflow_error = reader.read_at(u64::MAX, &mut [0; 2]).unwrap_err();
     assert_eq!(FsErrorKind::InvalidOptions, overflow_error.kind());
     assert_eq!(FsOperation::Read, overflow_error.operation());
     assert_eq!(Some(&path), overflow_error.path());
     assert_eq!(Some("fixture"), overflow_error.provider());
-    assert_eq!(0, provider.reads.load(Ordering::SeqCst));
+    assert_eq!(0, provider.reads.load_seq_cst());
     drop(reader);
-    assert_eq!(1, provider.drops.load(Ordering::SeqCst));
+    assert_eq!(1, provider.drops.load_seq_cst());
 }
 
 struct DefaultSpi;

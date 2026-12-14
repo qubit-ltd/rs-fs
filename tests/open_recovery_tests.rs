@@ -10,9 +10,8 @@
 use std::error::Error as _;
 use std::ptr::eq;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use qubit_fs::FileSystem;
 use qubit_fs::FsResult;
@@ -117,8 +116,8 @@ fn wrong_info(path: &Path, kind: FileKind) -> OpenedFileInfo {
 impl Session {
     /// Explicit cleanup records attempts and allows a controlled failure.
     fn cleanup_owned(&mut self) -> FsResult<()> {
-        self.0.cleanups.fetch_add(1, Ordering::SeqCst);
-        if self.0.fail.load(Ordering::SeqCst) {
+        self.0.cleanups.seq_cst().fetch_add(1);
+        if self.0.fail.load_seq_cst() {
             Err(failure())
         } else {
             Ok(())
@@ -127,7 +126,7 @@ impl Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        self.0.drops.fetch_add(1, Ordering::SeqCst);
+        self.0.drops.seq_cst().fetch_add(1);
     }
 }
 impl Output for Session {
@@ -145,7 +144,7 @@ impl FileWriterSpi for Session {
     }
     fn abort(&mut self) -> FsResult<WriteAbortOutcome> {
         self.cleanup_owned().map(|()| {
-            if self.0.abort_indeterminate.load(Ordering::SeqCst) {
+            if self.0.abort_indeterminate.load_seq_cst() {
                 WriteAbortOutcome::Indeterminate
             } else {
                 WriteAbortOutcome::NotPublished
@@ -172,7 +171,7 @@ impl FileSystemSpi for Provider {
         Err(failure())
     }
     fn open_writer(&self, request: OpenWriterRequest<'_>) -> FsResult<OpenedWriter> {
-        self.0.opens.fetch_add(1, Ordering::SeqCst);
+        self.0.opens.seq_cst().fetch_add(1);
         Ok(OpenedWriter::new(
             wrong_info(request.path(), FileKind::File),
             Box::new(Session(Arc::clone(&self.0))),
@@ -206,31 +205,31 @@ fn test_rejected_writer_can_retry_cleanup_without_publishing() {
     assert_eq!(failed.error().path().map(Path::as_str), Some("/target"));
     assert_eq!(failed.error().provider(), Some("test"));
     assert!(!format!("{failed:?}").contains("untrusted-identity"));
-    assert_eq!(calls.drops.load(Ordering::SeqCst), 0);
-    assert_eq!(calls.cleanups.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.drops.load_seq_cst(), 0);
+    assert_eq!(calls.cleanups.load_seq_cst(), 0);
     let recovery = failed.recovery_mut().expect("recovery");
     assert_eq!(recovery.cleanup_state(), RecoveryCleanupState::Pending);
-    calls.fail.store(true, Ordering::SeqCst);
+    calls.fail.store_seq_cst(true);
     let error = recovery.abort().expect_err("injected cleanup error");
     assert_cleanup_context(&error, Some("/target"));
     assert_eq!(recovery.cleanup_state(), RecoveryCleanupState::Indeterminate);
-    calls.fail.store(false, Ordering::SeqCst);
+    calls.fail.store_seq_cst(false);
     assert_eq!(recovery.abort().expect("cleanup"), WriteAbortOutcome::NotPublished);
     assert_eq!(recovery.cleanup_state(), RecoveryCleanupState::Completed);
     assert_eq!(
         recovery.abort().expect_err("repeated cleanup").kind(),
         FsErrorKind::InvalidState
     );
-    assert_eq!(calls.cleanups.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.cleanups.load_seq_cst(), 2);
     drop(failed);
-    assert_eq!(calls.drops.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.drops.load_seq_cst(), 1);
 }
 
 /// An indeterminate destination result still confirms successful cleanup.
 #[test]
 fn test_rejected_writer_indeterminate_abort_completes_cleanup() {
     let calls = Arc::new(Calls::default());
-    calls.abort_indeterminate.store(true, Ordering::SeqCst);
+    calls.abort_indeterminate.store_seq_cst(true);
     let fs = FileSystem::from_spi(Provider(Arc::clone(&calls))).expect("filesystem");
     let mut failed = fs
         .open_writer(&Path::parse("/target").expect("path"), WriteOptions::default())
@@ -239,12 +238,12 @@ fn test_rejected_writer_indeterminate_abort_completes_cleanup() {
 
     assert_eq!(recovery.abort().expect("cleanup"), WriteAbortOutcome::Indeterminate);
     assert_eq!(recovery.cleanup_state(), RecoveryCleanupState::Completed);
-    assert_eq!(calls.cleanups.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.cleanups.load_seq_cst(), 1);
     assert_eq!(
         recovery.abort().expect_err("already cleaned").kind(),
         FsErrorKind::InvalidState
     );
-    assert_eq!(calls.cleanups.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.cleanups.load_seq_cst(), 1);
 }
 
 /// Temporary identity rejection never starts an implicit cleanup attempt.
@@ -261,17 +260,17 @@ fn test_rejected_temp_resources_keep_explicit_cleanup_ownership() {
         assert_eq!(failed.stage(), OpenFailureStage::OutcomeValidation);
         assert_eq!(failed.error().operation(), FsOperation::ValidateProviderOutcome);
         assert_eq!(failed.error().provider(), Some("test"));
-        assert_eq!(calls.cleanups.load(Ordering::SeqCst), 0);
+        assert_eq!(calls.cleanups.load_seq_cst(), 0);
         assert_temp_open_failure_reporting(&failed, if directory { "/tmp/dir" } else { "/tmp/file" });
         let mut recovery = failed.take_recovery().expect("owned recovery");
         drop(failed);
         let diagnostic = format!("{recovery:?}");
         assert!(diagnostic.contains("Pending"));
         assert!(!diagnostic.contains("untrusted"));
-        assert_eq!(calls.drops.load(Ordering::SeqCst), 0);
-        calls.fail.store(true, Ordering::SeqCst);
+        assert_eq!(calls.drops.load_seq_cst(), 0);
+        calls.fail.store_seq_cst(true);
         assert_cleanup_context(&recovery.cleanup().expect_err("cleanup error"), None);
-        calls.fail.store(false, Ordering::SeqCst);
+        calls.fail.store_seq_cst(false);
         recovery.cleanup().expect("cleanup");
         assert_eq!(recovery.cleanup_state(), RecoveryCleanupState::Completed);
         let diagnostic = format!("{recovery:?}");
@@ -284,8 +283,8 @@ fn test_rejected_temp_resources_keep_explicit_cleanup_ownership() {
         assert_eq!(None, repeated.path());
         assert_eq!(None, repeated.target());
         drop(recovery);
-        assert_eq!(calls.cleanups.load(Ordering::SeqCst), 2);
-        assert_eq!(calls.drops.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.cleanups.load_seq_cst(), 2);
+        assert_eq!(calls.drops.load_seq_cst(), 1);
     }
 }
 
@@ -295,8 +294,8 @@ fn test_rejected_drop_does_not_call_cleanup() {
     let calls = Arc::new(Calls::default());
     let fs = FileSystem::from_spi(Provider(Arc::clone(&calls))).expect("filesystem");
     drop(fs.create_temp_file(TempOptions::default()).expect_err("identity"));
-    assert_eq!(calls.cleanups.load(Ordering::SeqCst), 0);
-    assert_eq!(calls.drops.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.cleanups.load_seq_cst(), 0);
+    assert_eq!(calls.drops.load_seq_cst(), 1);
 }
 
 #[cfg(feature = "async")]
@@ -306,8 +305,7 @@ mod common;
 mod asynchronous {
     use std::pin::Pin;
     use std::sync::Arc;
-    use std::sync::atomic::Ordering;
-    use std::task::Context;
+        use std::task::Context;
     use std::task::Poll;
 
     use qubit_fs::AsyncFileSystem;
@@ -373,16 +371,16 @@ mod asynchronous {
         /// A deterministic cleanup gate; cancellation keeps ownership in
         /// Session.
         async fn cleanup_gated(&mut self) -> FsResult<()> {
-            self.0.cleanups.fetch_add(1, Ordering::SeqCst);
+            self.0.cleanups.seq_cst().fetch_add(1);
             std::future::poll_fn(|_| {
-                if self.0.pending.load(Ordering::SeqCst) {
+                if self.0.pending.load_seq_cst() {
                     Poll::Pending
                 } else {
                     Poll::Ready(())
                 }
             })
             .await;
-            if self.0.fail.load(Ordering::SeqCst) {
+            if self.0.fail.load_seq_cst() {
                 Err(failure())
             } else {
                 Ok(())
@@ -397,7 +395,7 @@ mod asynchronous {
             Box::pin(async move {
                 let this = self.get_mut();
                 this.cleanup_gated().await.map(|()| {
-                    if this.0.abort_indeterminate.load(Ordering::SeqCst) {
+                    if this.0.abort_indeterminate.load_seq_cst() {
                         WriteAbortOutcome::Indeterminate
                     } else {
                         WriteAbortOutcome::NotPublished
@@ -435,7 +433,7 @@ mod asynchronous {
         }
         fn open_writer<'a>(&'a self, request: OpenWriterRequest<'a>) -> SpiFuture<'a, FsResult<OpenedAsyncWriter>> {
             Box::pin(async move {
-                self.0.opens.fetch_add(1, Ordering::SeqCst);
+                self.0.opens.seq_cst().fetch_add(1);
                 Ok(OpenedAsyncWriter::new(
                     wrong_info(request.path(), FileKind::File),
                     Box::new(Session(Arc::clone(&self.0))),
@@ -478,34 +476,34 @@ mod asynchronous {
         let recovery = failed.recovery_mut().expect("recovery");
         drop(recovery.abort_async());
         assert_eq!(recovery.cleanup_state(), RecoveryCleanupState::Pending);
-        assert_eq!(calls.cleanups.load(Ordering::SeqCst), 0);
-        calls.pending.store(true, Ordering::SeqCst);
+        assert_eq!(calls.cleanups.load_seq_cst(), 0);
+        calls.pending.store_seq_cst(true);
         let mut future = recovery.abort_async();
         assert_pending(future.as_mut());
         drop(future);
         assert_eq!(recovery.cleanup_state(), RecoveryCleanupState::Indeterminate);
-        assert_eq!(calls.drops.load(Ordering::SeqCst), 0);
-        calls.pending.store(false, Ordering::SeqCst);
-        calls.fail.store(true, Ordering::SeqCst);
+        assert_eq!(calls.drops.load_seq_cst(), 0);
+        calls.pending.store_seq_cst(false);
+        calls.fail.store_seq_cst(true);
         let error = ready(recovery.abort_async()).expect_err("injected cleanup error");
         assert_cleanup_context(&error, Some("/target"));
-        calls.fail.store(false, Ordering::SeqCst);
+        calls.fail.store_seq_cst(false);
         assert_eq!(
             ready(recovery.abort_async()).expect("cleanup"),
             WriteAbortOutcome::NotPublished
         );
         assert_eq!(recovery.cleanup_state(), RecoveryCleanupState::Completed);
         assert!(ready(recovery.abort_async()).is_err());
-        assert_eq!(calls.cleanups.load(Ordering::SeqCst), 3);
+        assert_eq!(calls.cleanups.load_seq_cst(), 3);
         drop(failed);
-        assert_eq!(calls.drops.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.drops.load_seq_cst(), 1);
     }
 
     /// An indeterminate destination result still confirms async cleanup.
     #[test]
     fn test_async_rejected_writer_indeterminate_abort_completes_cleanup() {
         let calls = Arc::new(Calls::default());
-        calls.abort_indeterminate.store(true, Ordering::SeqCst);
+        calls.abort_indeterminate.store_seq_cst(true);
         let fs = AsyncFileSystem::from_spi(Provider(Arc::clone(&calls))).expect("filesystem");
         let mut failed = ready(fs.open_writer(&Path::parse("/target").expect("path"), WriteOptions::default()))
             .expect_err("identity");
@@ -516,12 +514,12 @@ mod asynchronous {
             WriteAbortOutcome::Indeterminate
         );
         assert_eq!(recovery.cleanup_state(), RecoveryCleanupState::Completed);
-        assert_eq!(calls.cleanups.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.cleanups.load_seq_cst(), 1);
         assert_eq!(
             ready(recovery.abort_async()).expect_err("already cleaned").kind(),
             FsErrorKind::InvalidState
         );
-        assert_eq!(calls.cleanups.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.cleanups.load_seq_cst(), 1);
     }
 
     /// Both temporary envelope types use the same cancellation-safe ownership.
@@ -549,17 +547,17 @@ mod asynchronous {
             assert!(!diagnostic.contains("untrusted"));
             drop(recovery.cleanup_async());
             assert_eq!(recovery.cleanup_state(), RecoveryCleanupState::Pending);
-            assert_eq!(calls.cleanups.load(Ordering::SeqCst), 0);
-            calls.pending.store(true, Ordering::SeqCst);
+            assert_eq!(calls.cleanups.load_seq_cst(), 0);
+            calls.pending.store_seq_cst(true);
             let mut future = recovery.cleanup_async();
             assert_pending(future.as_mut());
             drop(future);
             assert_eq!(recovery.cleanup_state(), RecoveryCleanupState::Indeterminate);
-            assert_eq!(calls.drops.load(Ordering::SeqCst), 0);
-            calls.pending.store(false, Ordering::SeqCst);
-            calls.fail.store(true, Ordering::SeqCst);
+            assert_eq!(calls.drops.load_seq_cst(), 0);
+            calls.pending.store_seq_cst(false);
+            calls.fail.store_seq_cst(true);
             assert_cleanup_context(&ready(recovery.cleanup_async()).expect_err("cleanup error"), None);
-            calls.fail.store(false, Ordering::SeqCst);
+            calls.fail.store_seq_cst(false);
             ready(recovery.cleanup_async()).expect("cleanup");
             assert_eq!(recovery.cleanup_state(), RecoveryCleanupState::Completed);
             let diagnostic = format!("{recovery:?}");
@@ -572,8 +570,8 @@ mod asynchronous {
             assert_eq!(None, repeated.path());
             assert_eq!(None, repeated.target());
             drop(recovery);
-            assert_eq!(calls.cleanups.load(Ordering::SeqCst), 3);
-            assert_eq!(calls.drops.load(Ordering::SeqCst), 1);
+            assert_eq!(calls.cleanups.load_seq_cst(), 3);
+            assert_eq!(calls.drops.load_seq_cst(), 1);
         }
     }
 
@@ -602,10 +600,10 @@ mod asynchronous {
             WriteAbortOutcome::NotPublished
         );
         assert_eq!(failed.state(), WriteFailureState::Indeterminate);
-        assert_eq!(calls.cleanups.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.cleanups.load_seq_cst(), 1);
         drop(recovery);
         drop(operation);
-        assert_eq!(calls.drops.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.drops.load_seq_cst(), 1);
     }
 }
 
