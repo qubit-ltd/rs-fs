@@ -8,7 +8,7 @@
 //! Public temporary-resource parent checks.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use qubit_fs::FileSystem;
 use qubit_fs::FsError;
@@ -107,7 +107,7 @@ impl TempResourceSpi for SyncTempSession {
     }
 
     fn cleanup(&mut self) -> FsResult<()> {
-        let attempt = self.cleanup_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let attempt = self.cleanup_calls.seq_cst().fetch_add(1);
         if self.cleanup_behavior == CleanupBehavior::FailOnce && attempt == 0 {
             Err(FsError::new(
                 FsErrorKind::Io,
@@ -211,7 +211,7 @@ fn test_sync_rejected_temp_cleanup_failure_retains_session_and_rejects_repeat_af
         recovery.cleanup().expect_err("first cleanup attempt fails").kind()
     );
     assert_eq!(RecoveryCleanupState::Indeterminate, recovery.cleanup_state());
-    assert_eq!(1, cleanup_calls.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(1, cleanup_calls.load_seq_cst());
 
     recovery.cleanup().expect("retained session can be cleaned on retry");
     assert_eq!(RecoveryCleanupState::Completed, recovery.cleanup_state());
@@ -222,7 +222,7 @@ fn test_sync_rejected_temp_cleanup_failure_retains_session_and_rejects_repeat_af
             .expect_err("confirmed cleanup cannot be repeated")
             .kind()
     );
-    assert_eq!(2, cleanup_calls.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(2, cleanup_calls.load_seq_cst());
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn test_sync_temp_parent_location_semantics_and_recovery() {
                     .expect("rejected session cleanup should remain available");
             }
         }
-        assert_eq!(1, cleanup_calls.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(1, cleanup_calls.load_seq_cst());
     }
 }
 
@@ -326,7 +326,7 @@ mod asynchronous {
     use super::path;
 
     struct AsyncTempSession {
-        cleanup_calls: Arc<std::sync::atomic::AtomicUsize>,
+        cleanup_calls: Arc<qubit_atomic::atomic::primitive::AtomicUsize>,
         cleanup_behavior: super::CleanupBehavior,
     }
 
@@ -335,7 +335,7 @@ mod asynchronous {
             let cleanup_calls = Arc::clone(&self.cleanup_calls);
             let cleanup_behavior = self.cleanup_behavior;
             Box::pin(async move {
-                let attempt = cleanup_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let attempt = cleanup_calls.seq_cst().fetch_add(1);
                 if cleanup_behavior == super::CleanupBehavior::PendingOnce && attempt == 0 {
                     std::future::pending::<FsResult<()>>().await
                 } else if cleanup_behavior == super::CleanupBehavior::FailOnce && attempt == 0 {
@@ -418,7 +418,7 @@ mod asynchronous {
         let filesystem = AsyncFileSystem::from_spi(TempParentSpi {
             semantics: PathSemantics::Hierarchical,
             returned_path: "/other/temp".to_owned(),
-            cleanup_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            cleanup_calls: Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0)),
             cleanup_behavior: super::CleanupBehavior::Succeed,
         })
         .expect("async facade should construct");
@@ -446,7 +446,7 @@ mod asynchronous {
 
     #[test]
     fn test_async_rejected_temp_cleanup_failure_retains_session_and_rejects_repeat_after_success() {
-        let cleanup_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cleanup_calls = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let filesystem = AsyncFileSystem::from_spi(TempParentSpi {
             semantics: PathSemantics::Hierarchical,
             returned_path: "/other/temp".to_owned(),
@@ -466,7 +466,7 @@ mod asynchronous {
                 .kind()
         );
         assert_eq!(RecoveryCleanupState::Indeterminate, recovery.cleanup_state());
-        assert_eq!(1, cleanup_calls.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(1, cleanup_calls.load_seq_cst());
 
         ready(recovery.cleanup_async()).expect("retained session can be cleaned on retry");
         assert_eq!(RecoveryCleanupState::Completed, recovery.cleanup_state());
@@ -476,12 +476,12 @@ mod asynchronous {
                 .expect_err("confirmed cleanup cannot be repeated")
                 .kind()
         );
-        assert_eq!(2, cleanup_calls.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(2, cleanup_calls.load_seq_cst());
     }
 
     #[test]
     fn test_async_unpolled_rejected_cleanup_future_leaves_session_pending() {
-        let cleanup_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cleanup_calls = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let filesystem = AsyncFileSystem::from_spi(TempParentSpi {
             semantics: PathSemantics::Hierarchical,
             returned_path: "/other/temp".to_owned(),
@@ -497,15 +497,15 @@ mod asynchronous {
         let cleanup = recovery.cleanup_async();
         drop(cleanup);
         assert_eq!(RecoveryCleanupState::Pending, recovery.cleanup_state());
-        assert_eq!(0, cleanup_calls.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(0, cleanup_calls.load_seq_cst());
         ready(recovery.cleanup_async()).expect("unpolled cleanup can be retried");
         assert_eq!(RecoveryCleanupState::Completed, recovery.cleanup_state());
-        assert_eq!(1, cleanup_calls.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(1, cleanup_calls.load_seq_cst());
     }
 
     #[test]
     fn test_async_polled_pending_rejected_cleanup_cancellation_retains_indeterminate_session() {
-        let cleanup_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cleanup_calls = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let filesystem = AsyncFileSystem::from_spi(TempParentSpi {
             semantics: PathSemantics::Hierarchical,
             returned_path: "/other/temp".to_owned(),
@@ -521,20 +521,20 @@ mod asynchronous {
         let mut context = Context::from_waker(waker);
         let mut cleanup = recovery.cleanup_async();
         assert!(cleanup.as_mut().poll(&mut context).is_pending());
-        assert_eq!(1, cleanup_calls.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(1, cleanup_calls.load_seq_cst());
         drop(cleanup);
 
         assert_eq!(RecoveryCleanupState::Indeterminate, recovery.cleanup_state());
         ready(recovery.cleanup_async()).expect("cancelled session can be cleaned on retry");
         assert_eq!(RecoveryCleanupState::Completed, recovery.cleanup_state());
-        assert_eq!(2, cleanup_calls.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(2, cleanup_calls.load_seq_cst());
         assert_eq!(
             FsErrorKind::InvalidState,
             ready(recovery.cleanup_async())
                 .expect_err("confirmed cleanup cannot be repeated")
                 .kind()
         );
-        assert_eq!(2, cleanup_calls.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(2, cleanup_calls.load_seq_cst());
     }
 
     #[test]
@@ -564,7 +564,7 @@ mod asynchronous {
             (PathSemantics::ObjectKey, Some("/reports"), "/other/key", false),
             (PathSemantics::ProviderSpecific, Some("/reports"), "/other/key", true),
         ] {
-            let cleanup_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let cleanup_calls = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
             let filesystem = AsyncFileSystem::from_spi(TempParentSpi {
                 semantics,
                 returned_path: returned_path.to_owned(),
@@ -597,7 +597,7 @@ mod asynchronous {
                     .expect("rejected session cleanup should remain available");
                 }
             }
-            assert_eq!(1, cleanup_calls.load(std::sync::atomic::Ordering::SeqCst));
+            assert_eq!(1, cleanup_calls.load_seq_cst());
         }
     }
 }

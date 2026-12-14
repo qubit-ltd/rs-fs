@@ -8,8 +8,7 @@
 //! Tests for the synchronous filesystem facade.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use qubit_fs::FileSystem;
 use qubit_fs::FsError;
@@ -91,11 +90,11 @@ impl CountingSpi {
 
 impl FileSystemSpi for CountingSpi {
     fn properties(&self) -> ProviderProperties {
-        self.property_calls.fetch_add(1, Ordering::SeqCst);
+        self.property_calls.seq_cst().fetch_add(1);
         self.properties.clone()
     }
     fn stat(&self, request: StatRequest<'_>) -> FsResult<StatResponse> {
-        self.stat_calls.fetch_add(1, Ordering::SeqCst);
+        self.stat_calls.seq_cst().fetch_add(1);
         if let Some(kind) = self.stat_error {
             return Err(FsError::new(kind, FsOperation::Stat, "injected stat error"));
         }
@@ -255,13 +254,13 @@ fn test_file_system_from_spi_caches_properties_snapshot() {
         filesystem.properties().info().provider_id(),
         clone.properties().info().provider_id()
     );
-    assert_eq!(1, property_calls.load(Ordering::SeqCst));
+    assert_eq!(1, property_calls.load_seq_cst());
     let relative = Path::parse("relative").expect("relative path should parse");
     let error = filesystem
         .stat(&relative)
         .expect_err("absolute-only filesystem should reject relative path");
     assert_eq!(FsErrorKind::InvalidPath, error.kind());
-    assert_eq!(0, stat_calls.load(Ordering::SeqCst));
+    assert_eq!(0, stat_calls.load_seq_cst());
 }
 
 #[test]
@@ -299,7 +298,7 @@ fn test_stat_rejects_path_with_different_semantics_before_spi_call() {
     assert_eq!(FsOperation::Stat, error.operation());
     assert_eq!(Some(&hierarchical), error.path());
     assert_eq!(Some("test"), error.provider());
-    assert_eq!(0, stat_calls.load(Ordering::SeqCst));
+    assert_eq!(0, stat_calls.load_seq_cst());
 }
 
 #[test]

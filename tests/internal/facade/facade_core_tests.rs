@@ -9,8 +9,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -52,7 +51,7 @@ impl RecordingSpi {
 
     /// Returns the number of metadata requests received by the SPI.
     fn call_count(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
+        self.calls.load_seq_cst()
     }
 }
 
@@ -64,7 +63,7 @@ impl FileSystemSpi for RecordingSpi {
 
     /// Records a metadata call; the test expects preflight to prevent it.
     fn stat(&self, _: StatRequest<'_>) -> FsResult<StatResponse> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         unreachable!("invalid paths must be rejected before synchronous SPI")
     }
 }
@@ -77,7 +76,7 @@ impl AsyncFileSystemSpi for RecordingSpi {
 
     /// Records a metadata call; the test expects preflight to prevent it.
     fn stat<'a>(&'a self, _: StatRequest<'a>) -> SpiFuture<'a, FsResult<StatResponse>> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         unreachable!("invalid paths must be rejected before asynchronous SPI")
     }
 }

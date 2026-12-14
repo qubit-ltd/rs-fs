@@ -8,8 +8,7 @@
 //! Public copy facade checks for provider-reported statistics.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use qubit_fs::FileSystem;
 use qubit_fs::FsError;
@@ -96,7 +95,7 @@ impl FileSystemSpi for CopyStatsSpi {
     }
 
     fn try_copy(&self, _: CopyRequest<'_>) -> Result<CopyAttempt, SpiCopyFailure> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         Ok(CopyAttempt::Completed(CopyOutcome::new(
             self.stats,
             CopyMethod::Native,
@@ -137,7 +136,7 @@ fn test_auto_and_tree_reject_excess_overwritten_statistics() {
             },
             *failure.partial_stats()
         );
-        assert_eq!(1, calls.load(Ordering::SeqCst), "provider must be called once");
+        assert_eq!(1, calls.load_seq_cst(), "provider must be called once");
     }
 }
 
@@ -243,7 +242,7 @@ fn test_auto_and_tree_reject_bytes_without_completed_or_failed_resources() {
         assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
         assert_eq!(CopyFailureState::Indeterminate, failure.state());
         assert_eq!(stats, *failure.partial_stats());
-        assert_eq!(1, calls.load(Ordering::SeqCst), "provider must be called once");
+        assert_eq!(1, calls.load_seq_cst(), "provider must be called once");
     }
 }
 
@@ -353,7 +352,7 @@ fn test_entry_budget_counts_skipped_and_completed_resources() {
     assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
     assert_eq!(CopyFailureState::Unchanged, failure.state());
     assert_eq!(stats, *failure.partial_stats());
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 
     for (stats, options, should_succeed) in [
         (
@@ -458,7 +457,7 @@ fn test_entry_budget_rejection_preserves_published_state_and_statistics() {
     assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
     assert_eq!(CopyFailureState::Published, failure.state());
     assert_eq!(stats, *failure.partial_stats());
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 }
 
 impl CopyStatsSpi {
@@ -495,7 +494,6 @@ mod asynchronous {
     use super::FsErrorKind;
     use super::FsOperation;
     use super::FsResult;
-    use super::Ordering;
     use super::ProviderProperties;
     use super::SpiCopyFailure;
     use super::StatRequest;
@@ -520,7 +518,7 @@ mod asynchronous {
 
         fn try_copy<'a>(&'a self, _: CopyRequest<'a>) -> SpiFuture<'a, Result<CopyAttempt, SpiCopyFailure>> {
             Box::pin(async move {
-                self.calls.fetch_add(1, Ordering::SeqCst);
+                self.calls.seq_cst().fetch_add(1);
                 Ok(CopyAttempt::Completed(CopyOutcome::new(
                     self.stats,
                     CopyMethod::Native,
@@ -576,7 +574,7 @@ mod asynchronous {
                 },
                 *failure.partial_stats()
             );
-            assert_eq!(1, calls.load(Ordering::SeqCst), "provider must be called once");
+            assert_eq!(1, calls.load_seq_cst(), "provider must be called once");
             assert_eq!(
                 AsyncCopyOperationState::Failed(CopyFailureState::Indeterminate),
                 operation.state()
@@ -625,7 +623,7 @@ mod asynchronous {
             assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
             assert_eq!(CopyFailureState::Indeterminate, failure.state());
             assert_eq!(stats, *failure.partial_stats());
-            assert_eq!(1, calls.load(Ordering::SeqCst), "provider must be called once");
+            assert_eq!(1, calls.load_seq_cst(), "provider must be called once");
             assert_eq!(
                 AsyncCopyOperationState::Failed(CopyFailureState::Indeterminate),
                 operation.state()
@@ -724,7 +722,7 @@ mod asynchronous {
         assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
         assert_eq!(CopyFailureState::Unchanged, failure.state());
         assert_eq!(stats, *failure.partial_stats());
-        assert_eq!(1, calls.load(Ordering::SeqCst));
+        assert_eq!(1, calls.load_seq_cst());
     }
 
     #[test]
@@ -750,6 +748,6 @@ mod asynchronous {
         assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
         assert_eq!(CopyFailureState::Published, failure.state());
         assert_eq!(stats, *failure.partial_stats());
-        assert_eq!(1, calls.load(Ordering::SeqCst));
+        assert_eq!(1, calls.load_seq_cst());
     }
 }

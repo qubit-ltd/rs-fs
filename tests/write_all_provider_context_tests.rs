@@ -11,8 +11,7 @@ use std::future::Future;
 use std::io::Error as IoError;
 use std::io::Result as IoResult;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 #[cfg(feature = "async")]
 use std::task::Context;
 #[cfg(feature = "async")]
@@ -154,7 +153,7 @@ impl Output for Session {
 
 impl FileWriterSpi for Session {
     fn commit(&mut self) -> Result<WriteOutcome, SpiWriteFailure> {
-        self.counts.commits.fetch_add(1, Ordering::SeqCst);
+        self.counts.commits.seq_cst().fetch_add(1);
         panic!("commit must not run after a stream failure")
     }
 
@@ -246,7 +245,7 @@ fn run_sync(stage: FailureStage, context: ErrorContext) -> bool {
     assert_eq!(expected_bytes, failure.written_bytes());
     assert_eq!(WriteFailureState::Indeterminate, failure.state());
     assert!(failure.take_recovery().is_some(), "opened recovery must be retained");
-    assert_eq!(0, counts.commits.load(Ordering::SeqCst));
+    assert_eq!(0, counts.commits.load_seq_cst());
     provider_matches
 }
 
@@ -305,7 +304,6 @@ mod asynchronous {
     use super::IoResult;
     use super::MarkerCause;
     use super::OpenedFileInfo;
-    use super::Ordering;
     use super::PAYLOAD;
     use super::Path;
     use super::Poll;
@@ -351,7 +349,7 @@ mod asynchronous {
 
     impl AsyncFileWriteSession for AsyncSession {
         fn commit_async<'a>(self: Pin<&'a mut Self>) -> SpiFuture<'a, Result<WriteOutcome, WriteFailure>> {
-            self.get_mut().0.counts.commits.fetch_add(1, Ordering::SeqCst);
+            self.get_mut().0.counts.commits.seq_cst().fetch_add(1);
             Box::pin(async { panic!("commit must not run after a stream failure") })
         }
 
@@ -434,7 +432,7 @@ mod asynchronous {
             operation.state()
         );
         assert!(operation.has_recovery());
-        assert_eq!(0, counts.commits.load(Ordering::SeqCst));
+        assert_eq!(0, counts.commits.load_seq_cst());
         provider_matches
     }
 
