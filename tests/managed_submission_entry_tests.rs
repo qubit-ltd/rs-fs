@@ -18,9 +18,9 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 
-#[cfg(feature = "async")]
 use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_atomic::atomic::primitive::AtomicBool;
+#[cfg(feature = "async")]
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FileSystem;
 use qubit_fs::FsEffectFact;
