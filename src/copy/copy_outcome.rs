@@ -310,7 +310,6 @@ impl CopyOutcome {
             return Some("provider returned a facade streamed-fallback outcome as native success");
         }
         let confirmed_skip = options.conflict() == CopyConflictPolicy::Skip
-            && self.unchanged
             && self.stats.skipped > 0
             && self.stats.files == 0
             && self.stats.directories == 0
@@ -320,10 +319,11 @@ impl CopyOutcome {
             && self.stats.bytes == 0
             && self.stats.overwritten == 0
             && self.stats.failed == 0;
+        let unchanged_skip = confirmed_skip && self.unchanged;
         if self.unchanged && !confirmed_skip {
             return Some("provider reported unchanged without a complete allowed skip");
         }
-        if !confirmed_skip
+        if !unchanged_skip
             && options.atomicity() == crate::metadata::AtomicityRequirement::Required
             && self.atomicity != AchievedAtomicity::Atomic
         {
@@ -624,6 +624,25 @@ mod tests {
 
         assert!(skipped.contract_violation(&options).is_none());
         assert_eq!(CopyFailureState::Unchanged, skipped.violation_failure_state(&options));
+    }
+
+    #[test]
+    fn test_changed_skip_accepts_unconfirmed_required_durability() {
+        let skipped_after_side_effect = CopyOutcome::new(
+            CopyStats {
+                skipped: 1,
+                ..CopyStats::default()
+            },
+            CopyMethod::Native,
+            AchievedAtomicity::NonAtomic,
+        )
+        .with_durable(false);
+        let options = CopyOptions::file()
+            .with_conflict(crate::copy::CopyConflictPolicy::Skip)
+            .with_durability(crate::metadata::DurabilityRequirement::Required);
+
+        assert!(!skipped_after_side_effect.unchanged());
+        assert!(skipped_after_side_effect.contract_violation(&options).is_none());
     }
 
     #[test]
