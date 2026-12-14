@@ -77,7 +77,7 @@ impl<'a> CopyCancellationGuard<'a> {
     pub(in crate::copy) fn finish(&mut self, result: &Result<CopyOutcome, AsyncCopyFailure>) {
         *self.state = match result {
             Ok(outcome) => {
-                self.recovery.state = from_completed_stats(outcome.stats());
+                self.recovery.state = from_completed_stats(outcome.stats(), outcome.unchanged());
                 self.recovery.stats = *outcome.stats();
                 AsyncCopyOperationState::Completed
             }

@@ -278,7 +278,7 @@ async fn execute_copy(
             if deadline.expired() {
                 return Err(filesystem.contextual_copy_failure(
                     budget_error(source, target, "copy deadline was exceeded"),
-                    from_completed_stats(outcome.stats()),
+                    from_completed_stats(outcome.stats(), outcome.unchanged()),
                     *outcome.stats(),
                     source,
                     target,

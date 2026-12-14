@@ -151,7 +151,7 @@ impl<'a> CopyOperation<'a> {
                 if let Some(error) = self.deadline_error() {
                     return Err(self.contextualize_failure(self.failure(
                         error,
-                        from_completed_stats(outcome.stats()),
+                        from_completed_stats(outcome.stats(), outcome.unchanged()),
                         *outcome.stats(),
                         None,
                     )));

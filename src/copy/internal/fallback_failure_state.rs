@@ -54,18 +54,20 @@ pub(crate) const fn from_write_failure_state(state: WriteFailureState) -> CopyFa
     }
 }
 
-/// Maps validated native success statistics to publication certainty after a
-/// later cooperative deadline check fails.
+/// Maps validated native success facts to publication certainty after a later
+/// cooperative deadline check or guarantee rejection.
 ///
 /// # Parameters
 ///
 /// - `stats`: Validated statistics returned by the completed native copy.
+/// - `unchanged`: Whether the provider confirms that the destination did not
+///   change.
 ///
 /// # Returns
 ///
-/// The publication certainty inferred from the completed statistics.
+/// The publication certainty inferred from the completed provider facts.
 #[inline]
-pub(crate) const fn from_completed_stats(stats: &CopyStats) -> CopyFailureState {
+pub(crate) const fn from_completed_stats(stats: &CopyStats, unchanged: bool) -> CopyFailureState {
     if stats.files != 0
         || stats.directories != 0
         || stats.symlinks != 0
@@ -79,7 +81,11 @@ pub(crate) const fn from_completed_stats(stats: &CopyStats) -> CopyFailureState 
             CopyFailureState::PartiallyPublished
         }
     } else if stats.skipped != 0 && stats.failed == 0 && stats.bytes == 0 {
-        CopyFailureState::Unchanged
+        if unchanged {
+            CopyFailureState::Unchanged
+        } else {
+            CopyFailureState::PartiallyPublished
+        }
     } else {
         CopyFailureState::Indeterminate
     }
@@ -120,30 +126,52 @@ mod tests {
 
     #[test]
     fn test_completed_statistics_map_to_publication_states() {
-        let mapper: fn(&CopyStats) -> CopyFailureState = black_box(from_completed_stats);
+        let mapper: fn(&CopyStats, bool) -> CopyFailureState = black_box(from_completed_stats);
 
         assert_eq!(
             CopyFailureState::Published,
-            mapper(&CopyStats {
-                files: 1,
-                ..CopyStats::default()
-            })
+            mapper(
+                &CopyStats {
+                    files: 1,
+                    ..CopyStats::default()
+                },
+                false
+            )
         );
         assert_eq!(
             CopyFailureState::PartiallyPublished,
-            mapper(&CopyStats {
-                files: 1,
-                failed: 1,
-                ..CopyStats::default()
-            }),
+            mapper(
+                &CopyStats {
+                    files: 1,
+                    failed: 1,
+                    ..CopyStats::default()
+                },
+                false
+            ),
         );
         assert_eq!(
             CopyFailureState::Unchanged,
-            mapper(&CopyStats {
-                skipped: 1,
-                ..CopyStats::default()
-            }),
+            mapper(
+                &CopyStats {
+                    skipped: 1,
+                    ..CopyStats::default()
+                },
+                true
+            ),
         );
-        assert_eq!(CopyFailureState::Indeterminate, mapper(&CopyStats::default()));
+        assert_eq!(
+            CopyFailureState::PartiallyPublished,
+            mapper(
+                &CopyStats {
+                    skipped: 1,
+                    ..CopyStats::default()
+                },
+                false
+            ),
+        );
+        assert_eq!(
+            CopyFailureState::Indeterminate,
+            mapper(&CopyStats::default(), false)
+        );
     }
 }

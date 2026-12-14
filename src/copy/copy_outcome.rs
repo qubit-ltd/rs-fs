@@ -403,7 +403,7 @@ impl CopyOutcome {
         {
             return CopyFailureState::Indeterminate;
         }
-        crate::copy::internal::from_completed_stats(&self.stats)
+        crate::copy::internal::from_completed_stats(&self.stats, self.unchanged)
     }
 
     /// Returns the checked total of completed file and directory entries.
@@ -643,6 +643,10 @@ mod tests {
 
         assert!(!skipped_after_side_effect.unchanged());
         assert!(skipped_after_side_effect.contract_violation(&options).is_none());
+        assert_eq!(
+            CopyFailureState::PartiallyPublished,
+            skipped_after_side_effect.violation_failure_state(&options),
+        );
     }
 
     #[test]
