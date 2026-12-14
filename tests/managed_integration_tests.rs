@@ -12,8 +12,6 @@ use std::future::Future;
 #[cfg(feature = "async")]
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 #[cfg(feature = "async")]
 use std::task::Context;
 #[cfg(feature = "async")]
@@ -23,6 +21,7 @@ use std::task::Waker;
 #[cfg(feature = "async")]
 use std::thread;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FsEffectObserver;
 use qubit_fs::FsEffectState;
 use qubit_fs::FsError;
@@ -67,7 +66,7 @@ struct BytesSession {
 
 impl RandomAccessReadSession for BytesSession {
     fn read_at(&mut self, offset: u64, output: &mut [u8]) -> FsResult<usize> {
-        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.reads.seq_cst().fetch_add(1);
         let start = usize::try_from(offset).unwrap();
         let Some(bytes) = self.opened_bytes.get(start..) else {
             return Ok(0);
@@ -104,7 +103,7 @@ fn test_managed_reader_keeps_one_opened_object_and_counts_repeated_ranges_once()
     assert_eq!(3, port.read_at(3, &mut second).unwrap());
     assert_eq!(b"obj", &first);
     assert_eq!(b"ect", &second);
-    assert_eq!(2, reads.load(Ordering::SeqCst));
+    assert_eq!(2, reads.load_seq_cst());
     assert_eq!(2, port.read_at(0, &mut first).unwrap());
     assert!(
         port.read_at(0, &mut first).is_err(),
@@ -194,7 +193,7 @@ fn test_staged_resource_cleanup_runs_once_and_does_not_double_count() {
                     Path::parse("/stage").unwrap(),
                     TreeValidationOptions::default(),
                     Box::new(move || {
-                        cleanup_counter.fetch_add(1, Ordering::SeqCst);
+                        cleanup_counter.seq_cst().fetch_add(1);
                         Box::pin(async { Ok(()) })
                     }),
                 )
@@ -211,7 +210,7 @@ fn test_staged_resource_cleanup_runs_once_and_does_not_double_count() {
     ));
     let settlement = operation.wait_settlement().unwrap();
     assert!(settlement.all_released());
-    assert_eq!(1, cleanup_calls.load(Ordering::SeqCst), "cleanup must run exactly once");
+    assert_eq!(1, cleanup_calls.load_seq_cst(), "cleanup must run exactly once");
     assert_eq!(
         1,
         settlement.resource_reports.len(),

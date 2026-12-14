@@ -17,8 +17,6 @@ use std::mem::replace;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 #[cfg(feature = "async")]
 use std::task::Context;
 #[cfg(feature = "async")]
@@ -26,6 +24,7 @@ use std::task::Poll;
 #[cfg(feature = "async")]
 use std::task::Waker;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FsError;
 use qubit_fs::FsResult;
 use qubit_fs::Path;
@@ -418,7 +417,7 @@ struct CountingFailureReadSession(Arc<AtomicUsize>);
 
 impl RandomAccessReadSession for CountingFailureReadSession {
     fn read_at(&mut self, _: u64, _: &mut [u8]) -> FsResult<usize> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
         Err(FsError::new(
             FsErrorKind::PermissionDenied,
             FsOperation::OpenReader,
@@ -448,7 +447,7 @@ fn test_aggregate_reads_call_provider_before_allocating_and_keep_first_error_con
     let read_all_error = huge_managed_read_port(Arc::clone(&read_all_calls))
         .read_all(ReadAllOptions::new(usize::MAX - 1, Default::default()))
         .unwrap_err();
-    assert_eq!(read_all_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(read_all_calls.load_seq_cst(), 1);
     assert_eq!(read_all_error.kind(), FsErrorKind::PermissionDenied);
     assert_eq!(read_all_error.operation(), FsOperation::Read);
     assert_eq!(read_all_error.path().unwrap().as_str(), "/object");
@@ -457,7 +456,7 @@ fn test_aggregate_reads_call_provider_before_allocating_and_keep_first_error_con
     let prefix_error = huge_managed_read_port(Arc::clone(&prefix_calls))
         .read_prefix(usize::MAX - 1)
         .unwrap_err();
-    assert_eq!(prefix_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(prefix_calls.load_seq_cst(), 1);
     assert_eq!(prefix_error.kind(), FsErrorKind::PermissionDenied);
     assert_eq!(prefix_error.operation(), FsOperation::Read);
     assert_eq!(prefix_error.path().unwrap().as_str(), "/object");

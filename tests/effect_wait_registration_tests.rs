@@ -10,13 +10,12 @@ use std::panic::panic_any;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Weak;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FsEffectFact;
 use qubit_fs::FsEffectObservationError;
 use qubit_fs::FsEffectSlotPool;
@@ -27,11 +26,11 @@ struct CountingWake(Arc<AtomicUsize>);
 
 impl Wake for CountingWake {
     fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 
@@ -85,7 +84,7 @@ fn test_effect_wait_registration_repeated_poll_wakes_once() {
     poll_pending(&mut future, &waker);
     reservation.publish(FsEffectFact::State(FsEffectState::Applied));
 
-    assert_eq!(counter.load(Ordering::SeqCst), 1);
+    assert_eq!(counter.load_seq_cst(), 1);
 }
 
 #[test]
@@ -108,7 +107,7 @@ fn test_effect_wait_registration_replaces_waker_and_releases_old_task() {
     poll_pending(&mut future, &second);
     assert!(first_weak.upgrade().is_none());
     reservation.publish(FsEffectFact::State(FsEffectState::Applied));
-    assert_eq!(counter.load(Ordering::SeqCst), 1);
+    assert_eq!(counter.load_seq_cst(), 1);
 
     drop(future);
 }
@@ -134,7 +133,7 @@ fn test_effect_wait_registration_cancellation_releases_waker_and_keeps_other_wai
     assert!(cancelled_weak.upgrade().is_none());
 
     reservation.publish(FsEffectFact::State(FsEffectState::Applied));
-    assert_eq!(counter.load(Ordering::SeqCst), 1);
+    assert_eq!(counter.load_seq_cst(), 1);
     drop(active_future);
 }
 
@@ -156,8 +155,8 @@ fn test_effect_wait_registration_keeps_futures_with_same_waker_independent() {
     poll_pending(&mut second, &second_waker);
     reservation.publish(FsEffectFact::State(FsEffectState::Applied));
 
-    assert_eq!(first_counter.load(Ordering::SeqCst), 0);
-    assert_eq!(second_counter.load(Ordering::SeqCst), 1);
+    assert_eq!(first_counter.load_seq_cst(), 0);
+    assert_eq!(second_counter.load_seq_cst(), 1);
     drop(second);
 }
 
@@ -201,8 +200,8 @@ fn test_effect_wait_registration_last_reservation_closes_and_wakes_all_waiters()
     assert!(pool.reserve().is_err());
     drop(last_reservation);
 
-    assert_eq!(first_counter.load(Ordering::SeqCst), 1);
-    assert_eq!(second_counter.load(Ordering::SeqCst), 1);
+    assert_eq!(first_counter.load_seq_cst(), 1);
+    assert_eq!(second_counter.load_seq_cst(), 1);
     for future in [&mut first, &mut second] {
         let mut context = Context::from_waker(&first_waker);
         assert!(matches!(
@@ -230,7 +229,7 @@ fn test_effect_wait_registration_panicking_waker_does_not_block_close_or_capacit
     drop(first_reservation);
     drop(last_reservation);
 
-    assert_eq!(healthy_counter.load(Ordering::SeqCst), 1);
+    assert_eq!(healthy_counter.load_seq_cst(), 1);
     assert!(pool.reserve().is_ok());
     for future in [&mut panicking_future, &mut healthy_future] {
         let mut context = Context::from_waker(&healthy_waker);
@@ -267,7 +266,7 @@ fn test_effect_wait_registration_panicking_payload_does_not_block_publish_or_clo
             assert!(matches!(observer.snapshot(), FsEffectSnapshot::Closed));
         }
 
-        assert_eq!(1, healthy_counter.load(Ordering::SeqCst));
+        assert_eq!(1, healthy_counter.load_seq_cst());
         assert!(pool.reserve().is_ok());
         drop(panicking_future);
         drop(healthy_future);

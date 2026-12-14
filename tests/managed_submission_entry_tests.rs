@@ -12,9 +12,6 @@
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 #[cfg(feature = "async")]
 use std::sync::mpsc;
 use std::task::Context;
@@ -22,6 +19,8 @@ use std::task::Poll;
 use std::task::Waker;
 
 #[cfg(feature = "async")]
+use qubit_atomic::atomic::primitive::AtomicUsize;
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FileSystem;
 use qubit_fs::FsEffectFact;
@@ -321,7 +320,7 @@ impl<T: Send + 'static, R: Send + 'static> SuccessfulPrepared<T, R> {
         let completed_outcome = match self.result.lock().unwrap().take() {
             Some(result) => OperationOutcome::Succeeded(result),
             None => {
-                self.failed.store(true, Ordering::SeqCst);
+                self.failed.store_seq_cst(true);
                 OperationOutcome::Failed(
                     self.failure
                         .lock()
@@ -332,7 +331,7 @@ impl<T: Send + 'static, R: Send + 'static> SuccessfulPrepared<T, R> {
             }
         };
         *outcome = Some(completed_outcome);
-        self.completed.store(true, Ordering::SeqCst);
+        self.completed.store_seq_cst(true);
         drop(outcome);
         if let Some(waker) = self.waker.lock().unwrap().take() {
             waker.wake();
@@ -344,13 +343,13 @@ impl<T: Send + 'static, R: Send + 'static> SuccessfulPrepared<T, R> {
             return None;
         }
         self.reservation.lock().unwrap().take();
-        self.probe.recovered.fetch_add(1, Ordering::SeqCst);
+        self.probe.recovered.seq_cst().fetch_add(1);
         self.request.lock().unwrap().take()
     }
 
     fn install_reservation(&self, reservation: FsEffectReservation) -> Result<(), FsEffectReservation> {
         let mut stored = self.reservation.lock().unwrap();
-        if stored.is_some() || self.completed.load(Ordering::SeqCst) {
+        if stored.is_some() || self.completed.load_seq_cst() {
             Err(reservation)
         } else {
             *stored = Some(reservation);
@@ -367,7 +366,7 @@ impl<T: Send + 'static, R: Send + 'static> OperationControl for SuccessfulPrepar
 
     fn snapshot(&self) -> ChildSnapshot {
         let id = self.id.lock().unwrap().expect("managed operation was bound");
-        let completed = self.completed.load(Ordering::SeqCst);
+        let completed = self.completed.load_seq_cst();
         ChildSnapshot {
             operation_id: id,
             execution: if completed {
@@ -378,7 +377,7 @@ impl<T: Send + 'static, R: Send + 'static> OperationControl for SuccessfulPrepar
             stop: None,
             outcome: completed.then_some(ChildOutcomeSummary {
                 operation_id: id,
-                kind: if self.failed.load(Ordering::SeqCst) {
+                kind: if self.failed.load_seq_cst() {
                     ChildOutcomeKind::Failed
                 } else {
                     ChildOutcomeKind::Succeeded
@@ -391,7 +390,7 @@ impl<T: Send + 'static, R: Send + 'static> OperationControl for SuccessfulPrepar
     }
 
     fn poll_outcome(&self, cx: &mut Context<'_>) -> Poll<ChildOutcomeSummary> {
-        if self.completed.load(Ordering::SeqCst) {
+        if self.completed.load_seq_cst() {
             Poll::Ready(self.snapshot().outcome.unwrap())
         } else {
             *self.waker.lock().unwrap() = Some(cx.waker().clone());
@@ -400,7 +399,7 @@ impl<T: Send + 'static, R: Send + 'static> OperationControl for SuccessfulPrepar
     }
 
     fn poll_release(&self, cx: &mut Context<'_>) -> Poll<ChildRelease> {
-        if self.completed.load(Ordering::SeqCst) {
+        if self.completed.load_seq_cst() {
             Poll::Ready(ChildRelease {
                 operation_id: self.id.lock().unwrap().unwrap(),
                 confirmed_at: None,
@@ -412,7 +411,7 @@ impl<T: Send + 'static, R: Send + 'static> OperationControl for SuccessfulPrepar
     }
 
     fn poll_settlement(&self, cx: &mut Context<'_>) -> Poll<Arc<SettlementReport>> {
-        if self.completed.load(Ordering::SeqCst) {
+        if self.completed.load_seq_cst() {
             Poll::Ready(Arc::new(read_settlement(self.id.lock().unwrap().unwrap())))
         } else {
             *self.waker.lock().unwrap() = Some(cx.waker().clone());
@@ -430,12 +429,12 @@ impl<T: Send + 'static, R: Send + 'static> PreparedExternalOperation<T, FsOperat
             return Err(ExternalBindError::AlreadyBound);
         }
         *bound = Some(id);
-        self.probe.bound.fetch_add(1, Ordering::SeqCst);
+        self.probe.bound.seq_cst().fetch_add(1);
         Ok(())
     }
 
     fn activate(self: Arc<Self>, _: OperationScope) -> Result<(), ExecutionFailure> {
-        self.probe.activated.fetch_add(1, Ordering::SeqCst);
+        self.probe.activated.seq_cst().fetch_add(1);
         if self.failure.lock().unwrap().is_some() {
             self.finish();
         }
@@ -502,7 +501,7 @@ impl ManagedFsMutationSpi for SuccessfulProvider {
         &self,
         request: FsOwnedWriteRequest,
     ) -> Result<Arc<dyn PreparedFsWrite>, FsPrepareFailure<FsOwnedWriteRequest>> {
-        self.0.prepared.fetch_add(1, Ordering::SeqCst);
+        self.0.prepared.seq_cst().fetch_add(1);
         let bytes = request.contents.len() as u64;
         Ok(Arc::new(SuccessfulPrepared::new(
             request,
@@ -516,7 +515,7 @@ impl ManagedFsMutationSpi for SuccessfulProvider {
         &self,
         request: FsOwnedCopyRequest,
     ) -> Result<Arc<dyn PreparedFsCopy>, FsPrepareFailure<FsOwnedCopyRequest>> {
-        self.0.prepared.fetch_add(1, Ordering::SeqCst);
+        self.0.prepared.seq_cst().fetch_add(1);
         Ok(Arc::new(SuccessfulPrepared::new(
             request,
             CopyOutcome::new(CopyStats::default(), CopyMethod::Native, AchievedAtomicity::NonAtomic),
@@ -529,7 +528,7 @@ impl ManagedFsMutationSpi for SuccessfulProvider {
         &self,
         request: FsOwnedRenameRequest,
     ) -> Result<Arc<dyn PreparedFsRename>, FsPrepareFailure<FsOwnedRenameRequest>> {
-        self.0.prepared.fetch_add(1, Ordering::SeqCst);
+        self.0.prepared.seq_cst().fetch_add(1);
         let outcome = RenameOutcome::new(
             request.source.clone(),
             request.destination.clone(),
@@ -550,7 +549,7 @@ impl ManagedFsReadSpi for SuccessfulProvider {
         &self,
         request: FsOwnedReadRequest,
     ) -> Result<Arc<dyn PreparedFsRead>, FsPrepareFailure<FsOwnedReadRequest>> {
-        self.0.prepared.fetch_add(1, Ordering::SeqCst);
+        self.0.prepared.seq_cst().fetch_add(1);
         Ok(Arc::new(SuccessfulPrepared::new(
             request,
             b"read".to_vec(),
@@ -565,7 +564,7 @@ impl ManagedFsTreeSpi for SuccessfulProvider {
         &self,
         request: FsOwnedTreePublishRequest,
     ) -> Result<Arc<dyn PreparedFsTreePublish>, FsPrepareFailure<FsOwnedTreePublishRequest>> {
-        self.0.prepared.fetch_add(1, Ordering::SeqCst);
+        self.0.prepared.seq_cst().fetch_add(1);
         let outcome = TreePublishOutcome {
             entries_published: 1,
             content_bytes: 7,
@@ -602,7 +601,7 @@ impl ManagedFsMutationSpi for FailureProvider {
         &self,
         request: FsOwnedCopyRequest,
     ) -> Result<Arc<dyn PreparedFsCopy>, FsPrepareFailure<FsOwnedCopyRequest>> {
-        self.0.prepared.fetch_add(1, Ordering::SeqCst);
+        self.0.prepared.seq_cst().fetch_add(1);
         let fact_error = Arc::new(FsError::new(
             FsErrorKind::Io,
             FsOperationKind::Copy,
@@ -635,7 +634,7 @@ impl ManagedFsMutationSpi for FailureProvider {
         &self,
         request: FsOwnedRenameRequest,
     ) -> Result<Arc<dyn PreparedFsRename>, FsPrepareFailure<FsOwnedRenameRequest>> {
-        self.0.prepared.fetch_add(1, Ordering::SeqCst);
+        self.0.prepared.seq_cst().fetch_add(1);
         let fact_error = Arc::new(FsError::new(
             FsErrorKind::Io,
             FsOperationKind::Rename,
@@ -856,10 +855,10 @@ fn test_both_facades_submit_all_parent_entries_under_the_active_parent() {
             .iter()
             .all(|id| { settlement.children.iter().any(|child| child.operation_id == *id) })
     );
-    assert_eq!(probe.prepared.load(Ordering::SeqCst), 10);
-    assert_eq!(probe.bound.load(Ordering::SeqCst), 10);
-    assert_eq!(probe.activated.load(Ordering::SeqCst), 10);
-    assert_eq!(probe.recovered.load(Ordering::SeqCst), 0);
+    assert_eq!(probe.prepared.load_seq_cst(), 10);
+    assert_eq!(probe.bound.load_seq_cst(), 10);
+    assert_eq!(probe.activated.load_seq_cst(), 10);
+    assert_eq!(probe.recovered.load_seq_cst(), 0);
     for (tree_publish, observer) in effect_observers.lock().unwrap().iter() {
         let fact = observer
             .wait_final()
@@ -940,19 +939,19 @@ fn test_closed_scope_returns_successfully_prepared_request_before_claim_or_activ
     assert!(preparation.is_none());
     assert_eq!(request.source.as_str(), "/closed/async-rename-source");
     assert_eq!(request.destination.as_str(), "/closed/async-rename-destination");
-    assert_eq!(probe.prepared.load(Ordering::SeqCst), 5);
+    assert_eq!(probe.prepared.load_seq_cst(), 5);
     assert_eq!(
-        probe.recovered.load(Ordering::SeqCst),
+        probe.recovered.load_seq_cst(),
         5,
         "the prepared provider returns the original unclaimed request"
     );
     assert_eq!(
-        probe.bound.load(Ordering::SeqCst),
+        probe.bound.load_seq_cst(),
         0,
         "a closed scope cannot claim the prepared operation"
     );
     assert_eq!(
-        probe.activated.load(Ordering::SeqCst),
+        probe.activated.load_seq_cst(),
         0,
         "a closed scope cannot activate the prepared operation"
     );
@@ -1082,9 +1081,9 @@ fn test_binding_copy_and_rename_sync_async_preserve_prepare_failures_and_request
         rename.effect.wait_final().unwrap(),
         FsEffectFact::State(FsEffectState::Applied)
     ));
-    assert_eq!(success_probe.prepared.load(Ordering::SeqCst), 4);
-    assert_eq!(success_probe.bound.load(Ordering::SeqCst), 4);
-    assert_eq!(success_probe.activated.load(Ordering::SeqCst), 4);
+    assert_eq!(success_probe.prepared.load_seq_cst(), 4);
+    assert_eq!(success_probe.bound.load_seq_cst(), 4);
+    assert_eq!(success_probe.activated.load_seq_cst(), 4);
 
     let failure_probe = Arc::new(MutationProbe::default());
     let failure_provider = FailureProvider(Arc::clone(&failure_probe));
@@ -1166,9 +1165,9 @@ fn test_binding_copy_and_rename_sync_async_preserve_prepare_failures_and_request
             ..
         }
     ));
-    assert_eq!(failure_probe.prepared.load(Ordering::SeqCst), 4);
-    assert_eq!(failure_probe.bound.load(Ordering::SeqCst), 4);
-    assert_eq!(failure_probe.activated.load(Ordering::SeqCst), 4);
+    assert_eq!(failure_probe.prepared.load_seq_cst(), 4);
+    assert_eq!(failure_probe.bound.load_seq_cst(), 4);
+    assert_eq!(failure_probe.activated.load_seq_cst(), 4);
 
     let _ = manager.request_shutdown(ShutdownMode::Drain).wait().unwrap();
 }
@@ -1250,9 +1249,9 @@ fn test_sync_facade_parent_entries_stop_and_publish_typed_effects() {
             .all(|id| { settlement.children.iter().any(|child| child.operation_id == *id) })
     );
     assert_eq!(probe.stop_reasons.lock().unwrap().len(), 5);
-    assert_eq!(probe.prepared.load(Ordering::SeqCst), 5);
-    assert_eq!(probe.bound.load(Ordering::SeqCst), 5);
-    assert_eq!(probe.activated.load(Ordering::SeqCst), 5);
+    assert_eq!(probe.prepared.load_seq_cst(), 5);
+    assert_eq!(probe.bound.load_seq_cst(), 5);
+    assert_eq!(probe.activated.load_seq_cst(), 5);
     for (tree_publish, observer) in observers.lock().unwrap().iter() {
         let fact = observer
             .wait_final()
@@ -1313,10 +1312,10 @@ fn test_sync_closed_binding_returns_prepared_requests_without_claim_or_activatio
     assert!(preparation.is_none());
     assert_eq!(request.source.as_str(), "/closed/rename-source");
     assert_eq!(request.destination.as_str(), "/closed/rename-target");
-    assert_eq!(probe.prepared.load(Ordering::SeqCst), 3);
-    assert_eq!(probe.recovered.load(Ordering::SeqCst), 3);
-    assert_eq!(probe.bound.load(Ordering::SeqCst), 0);
-    assert_eq!(probe.activated.load(Ordering::SeqCst), 0);
+    assert_eq!(probe.prepared.load_seq_cst(), 3);
+    assert_eq!(probe.recovered.load_seq_cst(), 3);
+    assert_eq!(probe.bound.load_seq_cst(), 0);
+    assert_eq!(probe.activated.load_seq_cst(), 0);
     let _ = manager.request_shutdown(ShutdownMode::Drain).wait().unwrap();
 }
 
@@ -1358,9 +1357,9 @@ fn test_sync_binding_copy_and_rename_success_and_failure_effects() {
         rename.effect.wait_final().unwrap(),
         FsEffectFact::State(FsEffectState::Applied)
     ));
-    assert_eq!(success_probe.prepared.load(Ordering::SeqCst), 2);
-    assert_eq!(success_probe.bound.load(Ordering::SeqCst), 2);
-    assert_eq!(success_probe.activated.load(Ordering::SeqCst), 2);
+    assert_eq!(success_probe.prepared.load_seq_cst(), 2);
+    assert_eq!(success_probe.bound.load_seq_cst(), 2);
+    assert_eq!(success_probe.activated.load_seq_cst(), 2);
 
     let failure_probe = Arc::new(MutationProbe::default());
     let failure_provider = FailureProvider(Arc::clone(&failure_probe));
@@ -1400,8 +1399,8 @@ fn test_sync_binding_copy_and_rename_success_and_failure_effects() {
             ..
         }
     ));
-    assert_eq!(failure_probe.prepared.load(Ordering::SeqCst), 2);
-    assert_eq!(failure_probe.bound.load(Ordering::SeqCst), 2);
-    assert_eq!(failure_probe.activated.load(Ordering::SeqCst), 2);
+    assert_eq!(failure_probe.prepared.load_seq_cst(), 2);
+    assert_eq!(failure_probe.bound.load_seq_cst(), 2);
+    assert_eq!(failure_probe.activated.load_seq_cst(), 2);
     let _ = manager.request_shutdown(ShutdownMode::Drain).wait().unwrap();
 }

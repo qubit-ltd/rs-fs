@@ -10,9 +10,6 @@
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -25,6 +22,8 @@ use std::thread::Thread;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_fs::FsEffectFact;
 use qubit_fs::FsEffectReservation;
 use qubit_fs::FsEffectSlotPool;
@@ -94,7 +93,7 @@ impl ManagedFsReadSpi for RejectReadProvider {
         &self,
         request: FsOwnedReadRequest,
     ) -> Result<Arc<dyn PreparedFsRead>, FsPrepareFailure<FsOwnedReadRequest>> {
-        self.prepared.fetch_add(1, Ordering::SeqCst);
+        self.prepared.seq_cst().fetch_add(1);
         Err(FsPrepareFailure {
             kind: FsPrepareFailureKind::Rejected("policy".into()),
             request,
@@ -137,8 +136,8 @@ fn test_parent_scope_submission_preserves_request_when_prepare_rejects_without_i
         child_parent.wait_outcome().unwrap(),
         OperationOutcome::Succeeded(())
     ));
-    assert_eq!(provider.prepared.load(Ordering::SeqCst), 1);
-    assert_eq!(provider.io_started.load(Ordering::SeqCst), 0);
+    assert_eq!(provider.prepared.load_seq_cst(), 1);
+    assert_eq!(provider.io_started.load_seq_cst(), 0);
 }
 
 #[test]
@@ -223,11 +222,11 @@ fn test_managed_write_publishes_effect_and_settles_after_outcome_and_observer_dr
         FsEffectSnapshot::Final(FsEffectFact::State(FsEffectState::Applied))
     ));
     drop(submitted.effect);
-    assert!(!cleanup_released.load(Ordering::SeqCst));
+    assert!(!cleanup_released.load_seq_cst());
     settlement_gate.release();
     let settlement = operation.wait_settlement().unwrap();
     assert!(settlement.all_released());
-    assert!(cleanup_released.load(Ordering::SeqCst));
+    assert!(cleanup_released.load_seq_cst());
     let resource_ids = resource_ids.lock().unwrap();
     assert_eq!(resource_ids.len(), 1, "one physical write owner was registered");
     assert_eq!(
@@ -271,7 +270,7 @@ fn test_managed_async_write_uses_same_effect_and_outcome_contract() {
     drop(submitted.effect);
     settlement_gate.release();
     assert!(block_on(operation.wait_settlement()).all_released());
-    assert!(cleanup_released.load(Ordering::SeqCst));
+    assert!(cleanup_released.load_seq_cst());
     let _ = manager.request_shutdown(ShutdownMode::Drain).wait().unwrap();
 }
 
@@ -466,12 +465,12 @@ impl FakePreparedWrite {
         *self.outcome.lock().unwrap() = Some(OperationOutcome::Succeeded(
             WriteOutcome::new(AchievedAtomicity::Atomic, PublicationMethod::Direct).with_bytes_written(bytes),
         ));
-        self.activated.store(true, Ordering::SeqCst);
+        self.activated.store_seq_cst(true);
         drop(reservation);
     }
     #[must_use]
     fn final_fact(&self) -> bool {
-        self.activated.load(Ordering::SeqCst)
+        self.activated.load_seq_cst()
     }
 }
 impl OperationControl for FakePreparedWrite {
@@ -516,9 +515,9 @@ impl OperationControl for FakePreparedWrite {
         }
     }
     fn poll_settlement(&self, cx: &mut Context<'_>) -> Poll<Arc<SettlementReport>> {
-        if self.final_fact() && self.settlement_gate.open.load(Ordering::SeqCst) {
+        if self.final_fact() && self.settlement_gate.open.load_seq_cst() {
             self.resource_ref.lock().unwrap().take();
-            self.cleanup_released.store(true, Ordering::SeqCst);
+            self.cleanup_released.store_seq_cst(true);
             Poll::Ready(Arc::new(fake_settlement(self.id.lock().unwrap().unwrap())))
         } else {
             *self.settlement_gate.waker.lock().unwrap() = Some(cx.waker().clone());
@@ -626,14 +625,14 @@ struct FakeActivationGate {
 impl FakeActivationGate {
     #[must_use]
     fn poll_open(&self, cx: &Context<'_>) -> bool {
-        if self.open.load(Ordering::SeqCst) {
+        if self.open.load_seq_cst() {
             return true;
         }
         *self.waker.lock().unwrap() = Some(cx.waker().clone());
-        self.open.load(Ordering::SeqCst)
+        self.open.load_seq_cst()
     }
     fn release(&self) {
-        self.open.store(true, Ordering::SeqCst);
+        self.open.store_seq_cst(true);
         if let Some(waker) = self.waker.lock().unwrap().take() {
             waker.wake();
         }
@@ -647,7 +646,7 @@ struct FakeSettlementGate {
 }
 impl FakeSettlementGate {
     fn release(&self) {
-        self.open.store(true, Ordering::SeqCst);
+        self.open.store_seq_cst(true);
         if let Some(waker) = self.waker.lock().unwrap().take() {
             waker.wake();
         }
@@ -765,7 +764,7 @@ impl OperationControl for FakePreparedTree {
     fn request_stop(&self, _: StopReason) {}
     fn snapshot(&self) -> ChildSnapshot {
         let operation_id = self.id.lock().unwrap().unwrap();
-        let done = self.completed.load(Ordering::SeqCst);
+        let done = self.completed.load_seq_cst();
         ChildSnapshot {
             operation_id,
             execution: if done {
@@ -784,14 +783,14 @@ impl OperationControl for FakePreparedTree {
         }
     }
     fn poll_outcome(&self, _: &mut Context<'_>) -> Poll<ChildOutcomeSummary> {
-        if self.completed.load(Ordering::SeqCst) {
+        if self.completed.load_seq_cst() {
             Poll::Ready(self.snapshot().outcome.unwrap())
         } else {
             Poll::Pending
         }
     }
     fn poll_release(&self, _: &mut Context<'_>) -> Poll<ChildRelease> {
-        if self.completed.load(Ordering::SeqCst) {
+        if self.completed.load_seq_cst() {
             Poll::Ready(ChildRelease {
                 operation_id: self.id.lock().unwrap().unwrap(),
                 confirmed_at: None,
@@ -801,7 +800,7 @@ impl OperationControl for FakePreparedTree {
         }
     }
     fn poll_settlement(&self, _: &mut Context<'_>) -> Poll<Arc<SettlementReport>> {
-        if self.completed.load(Ordering::SeqCst) {
+        if self.completed.load_seq_cst() {
             Poll::Ready(Arc::new(fake_settlement(self.id.lock().unwrap().unwrap())))
         } else {
             Poll::Pending
@@ -833,7 +832,7 @@ impl PreparedExternalOperation<TreePublishOutcome, FsOperationFailure> for FakeP
             .expect("binding installed effect reservation");
         reservation.publish_tree_outcome(outcome.clone(), None);
         *self.outcome.lock().unwrap() = Some(OperationOutcome::Succeeded(outcome));
-        self.completed.store(true, Ordering::SeqCst);
+        self.completed.store_seq_cst(true);
         drop(reservation);
         Ok(())
     }
