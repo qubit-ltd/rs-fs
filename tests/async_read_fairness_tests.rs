@@ -15,8 +15,7 @@ use std::ops::ControlFlow;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -67,11 +66,11 @@ struct CountWake(Arc<Counts>);
 
 impl Wake for CountWake {
     fn wake(self: Arc<Self>) {
-        self.0.wakes.fetch_add(1, Ordering::SeqCst);
+        self.0.wakes.seq_cst().fetch_add(1);
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.wakes.fetch_add(1, Ordering::SeqCst);
+        self.0.wakes.seq_cst().fetch_add(1);
     }
 }
 
@@ -168,7 +167,7 @@ impl AsyncFileSystemSpi for Provider {
     }
 
     fn open_reader<'a>(&'a self, request: OpenReaderRequest<'a>) -> SpiFuture<'a, FsResult<OpenedAsyncReader>> {
-        self.0.counts.opens.fetch_add(1, Ordering::SeqCst);
+        self.0.counts.opens.seq_cst().fetch_add(1);
         if self.0.open_error {
             return Box::pin(async {
                 Err(qubit_fs::error::FsError::new(
@@ -210,7 +209,7 @@ struct ScriptedReader {
 
 impl Drop for ScriptedReader {
     fn drop(&mut self) {
-        self.counts.drops.fetch_add(1, Ordering::SeqCst);
+        self.counts.drops.seq_cst().fetch_add(1);
     }
 }
 
@@ -225,7 +224,7 @@ impl AsyncInput for ScriptedReader {
         count: usize,
     ) -> Poll<io::Result<usize>> {
         let this = self.as_mut().get_mut();
-        let call = this.counts.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let call = this.counts.calls.seq_cst().fetch_add(1) + 1;
         if this.pending_call == Some(call) && !this.pending_returned {
             this.pending_returned = true;
             cx.waker().wake_by_ref();
@@ -240,7 +239,7 @@ impl AsyncInput for ScriptedReader {
         let amount = count.min(1);
         output[index] = this.bytes[this.position];
         this.position += amount;
-        this.counts.data_reads.fetch_add(amount, Ordering::SeqCst);
+        this.counts.data_reads.seq_cst().fetch_add(amount);
         Poll::Ready(Ok(amount))
     }
 }
@@ -343,7 +342,7 @@ fn test_observed_full_read_local_range_error_precedes_open_stop() {
         panic!("local range capability error must precede observer stop")
     };
     assert_eq!(error.kind(), FsErrorKind::RequirementNotMet);
-    assert_eq!(counts.opens.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.opens.load_seq_cst(), 0);
     let state = observed.0.lock().unwrap();
     assert_eq!(state.before_open, 0);
     assert!(state.events.is_empty());
@@ -364,7 +363,7 @@ fn test_observed_full_read_invalid_options_precede_open_stop() {
         panic!("invalid read options must precede observer stop")
     };
     assert_eq!(error.kind(), FsErrorKind::InvalidOptions);
-    assert_eq!(counts.opens.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.opens.load_seq_cst(), 0);
     let state = observed.0.lock().unwrap();
     assert_eq!(state.before_open, 0);
     assert!(state.events.is_empty());
@@ -384,7 +383,7 @@ fn test_observed_full_read_invalid_path_precedes_open_stop() {
         panic!("invalid path must precede observer stop")
     };
     assert_eq!(error.kind(), FsErrorKind::InvalidPath);
-    assert_eq!(counts.opens.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.opens.load_seq_cst(), 0);
     let state = observed.0.lock().unwrap();
     assert_eq!(state.before_open, 0);
     assert!(state.events.is_empty());
@@ -404,7 +403,7 @@ fn test_observed_full_read_missing_read_capability_precedes_open_stop() {
         panic!("missing read capability must precede observer stop")
     };
     assert_eq!(error.kind(), FsErrorKind::UnsupportedCapability);
-    assert_eq!(counts.opens.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.opens.load_seq_cst(), 0);
     let state = observed.0.lock().unwrap();
     assert_eq!(state.before_open, 0);
     assert!(state.events.is_empty());
@@ -425,7 +424,7 @@ fn test_observed_prefix_local_range_error_precedes_open_stop() {
         panic!("local range capability error must precede observer stop")
     };
     assert_eq!(error.kind(), FsErrorKind::RequirementNotMet);
-    assert_eq!(counts.opens.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.opens.load_seq_cst(), 0);
     let state = observed.0.lock().unwrap();
     assert_eq!(state.before_open, 0);
     assert!(state.events.is_empty());
@@ -446,7 +445,7 @@ fn test_observed_prefix_invalid_options_precede_open_stop() {
         panic!("invalid read options must precede observer stop")
     };
     assert_eq!(error.kind(), FsErrorKind::InvalidOptions);
-    assert_eq!(counts.opens.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.opens.load_seq_cst(), 0);
     let state = observed.0.lock().unwrap();
     assert_eq!(state.before_open, 0);
     assert!(state.events.is_empty());
@@ -466,7 +465,7 @@ fn test_observed_prefix_invalid_path_precedes_open_stop() {
         panic!("invalid path must precede observer stop")
     };
     assert_eq!(error.kind(), FsErrorKind::InvalidPath);
-    assert_eq!(counts.opens.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.opens.load_seq_cst(), 0);
     let state = observed.0.lock().unwrap();
     assert_eq!(state.before_open, 0);
     assert!(state.events.is_empty());
@@ -486,7 +485,7 @@ fn test_observed_prefix_missing_read_capability_precedes_open_stop() {
         panic!("missing read capability must precede observer stop")
     };
     assert_eq!(error.kind(), FsErrorKind::UnsupportedCapability);
-    assert_eq!(counts.opens.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.opens.load_seq_cst(), 0);
     let state = observed.0.lock().unwrap();
     assert_eq!(state.before_open, 0);
     assert!(state.events.is_empty());
@@ -638,14 +637,14 @@ fn test_observed_prefix_stops_at_next_io_after_aggregate_yield() {
     let mut cx = Context::from_waker(&waker);
     let mut future = std::pin::pin!(operation);
     assert!(future.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 64);
+    assert_eq!(counts.data_reads.load_seq_cst(), 64);
     assert_eq!(observed.0.lock().unwrap().before_read, 64);
     assert_eq!(observed.0.lock().unwrap().events.len(), 130); // open plus 64 immediately ready reads
 
     let Poll::Ready(Err(ObservedReadError::Stopped)) = future.as_mut().poll(&mut cx) else {
         panic!("observer stop must be returned before the 65th read")
     };
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 64);
+    assert_eq!(counts.data_reads.load_seq_cst(), 64);
     assert_eq!(observed.0.lock().unwrap().before_open, 1);
     assert_eq!(observed.0.lock().unwrap().before_read, 65);
     assert_eq!(observed.0.lock().unwrap().events.len(), 130); // aggregate yield is not provider I/O
@@ -690,12 +689,12 @@ fn test_observed_read_all_stops_after_yield_without_io_marker_for_yield() {
     let mut cx = Context::from_waker(&waker);
     let mut future = std::pin::pin!(operation);
     assert!(future.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 64);
+    assert_eq!(counts.data_reads.load_seq_cst(), 64);
     assert_eq!(observed.0.lock().unwrap().events.len(), 130);
     let Poll::Ready(Err(ObservedReadError::Stopped)) = future.as_mut().poll(&mut cx) else {
         panic!("observer stop must be returned before the 65th read")
     };
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 64);
+    assert_eq!(counts.data_reads.load_seq_cst(), 64);
     assert_eq!(observed.0.lock().unwrap().events.len(), 130);
 }
 
@@ -735,10 +734,10 @@ fn test_read_all_yields_after_each_64_successful_reads() {
     let mut cx = Context::from_waker(&waker);
     let mut future = std::pin::pin!(operation);
     assert!(future.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 64);
-    assert!(counts.wakes.load(Ordering::SeqCst) > 0);
+    assert_eq!(counts.data_reads.load_seq_cst(), 64);
+    assert!(counts.wakes.load_seq_cst() > 0);
     assert!(future.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 128);
+    assert_eq!(counts.data_reads.load_seq_cst(), 128);
     let result = match future.as_mut().poll(&mut cx) {
         Poll::Ready(result) => result.expect("successful aggregate read"),
         Poll::Pending => panic!("130 one-byte reads finish in three polls"),
@@ -756,10 +755,10 @@ fn test_read_prefix_yields_after_each_64_successful_reads() {
     let mut cx = Context::from_waker(&waker);
     let mut future = std::pin::pin!(operation);
     assert!(future.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 64);
-    assert!(counts.wakes.load(Ordering::SeqCst) > 0);
+    assert_eq!(counts.data_reads.load_seq_cst(), 64);
+    assert!(counts.wakes.load_seq_cst() > 0);
     assert!(future.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 128);
+    assert_eq!(counts.data_reads.load_seq_cst(), 128);
     let result = match future.as_mut().poll(&mut cx) {
         Poll::Ready(result) => result.expect("successful prefix read"),
         Poll::Pending => panic!("130 one-byte reads finish in three polls"),
@@ -781,7 +780,7 @@ fn test_prefix_limit_boundaries_preserve_completion_and_yield_semantics() {
         let first = future.as_mut().poll(&mut cx);
         let result = if limit == 65 {
             assert!(first.is_pending(), "65 reads yield before the next read");
-            assert_eq!(counts.data_reads.load(Ordering::SeqCst), 64);
+            assert_eq!(counts.data_reads.load_seq_cst(), 64);
             match future.as_mut().poll(&mut cx) {
                 Poll::Ready(result) => result,
                 Poll::Pending => panic!("65-byte prefix completes in the second poll"),
@@ -795,8 +794,8 @@ fn test_prefix_limit_boundaries_preserve_completion_and_yield_semantics() {
         .expect("prefix read");
         assert_eq!(result.bytes(), &input[..limit]);
         assert_eq!(result.termination(), PrefixReadTermination::LimitReached);
-        assert_eq!(counts.opens.load(Ordering::SeqCst), 1);
-        assert_eq!(counts.data_reads.load(Ordering::SeqCst), limit);
+        assert_eq!(counts.opens.load_seq_cst(), 1);
+        assert_eq!(counts.data_reads.load_seq_cst(), limit);
     }
 }
 
@@ -815,7 +814,7 @@ fn test_read_prefix_short_stream_terminates_on_eof() {
     let result = result.expect("short prefix stream");
     assert_eq!(result.bytes(), input.as_slice());
     assert_eq!(result.termination(), PrefixReadTermination::StreamEnded);
-    assert_eq!(counts.calls.load(Ordering::SeqCst), 8);
+    assert_eq!(counts.calls.load_seq_cst(), 8);
 }
 
 #[test]
@@ -830,14 +829,14 @@ fn test_read_all_boundary_lengths_and_eof_probe_follow_yield_contract() {
         let mut future = std::pin::pin!(operation);
         let first = future.as_mut().poll(&mut cx);
         let result = if length <= 63 {
-            assert_eq!(counts.calls.load(Ordering::SeqCst), length + 1);
+            assert_eq!(counts.calls.load_seq_cst(), length + 1);
             match first {
                 Poll::Ready(result) => result,
                 Poll::Pending => panic!("length {length} completes without yielding"),
             }
         } else {
             assert!(first.is_pending());
-            assert_eq!(counts.data_reads.load(Ordering::SeqCst), 64);
+            assert_eq!(counts.data_reads.load_seq_cst(), 64);
             match future.as_mut().poll(&mut cx) {
                 Poll::Ready(result) => result,
                 Poll::Pending => panic!("64-byte read and EOF probe complete in second poll"),
@@ -860,7 +859,7 @@ fn test_short_stream_reaches_eof_without_extra_yield() {
         panic!("short input completes in one poll")
     };
     assert_eq!(result.expect("short stream"), input);
-    assert_eq!(counts.calls.load(Ordering::SeqCst), 8);
+    assert_eq!(counts.calls.load_seq_cst(), 8);
 }
 
 #[test]
@@ -877,7 +876,7 @@ fn test_read_all_rejects_bytes_beyond_budget() {
     let error = result.expect_err("over-budget input");
     assert_eq!(error.kind(), FsErrorKind::ResourceLimitExceeded);
     assert_eq!(error.path(), Some(&path()));
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 3);
+    assert_eq!(counts.data_reads.load_seq_cst(), 3);
 }
 
 #[test]
@@ -890,13 +889,13 @@ fn test_provider_pending_registers_waker_and_preserves_read_budget() {
     let mut cx = Context::from_waker(&waker);
     let mut future = std::pin::pin!(operation);
     assert!(future.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(counts.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 0);
-    assert!(counts.wakes.load(Ordering::SeqCst) > 0);
+    assert_eq!(counts.calls.load_seq_cst(), 1);
+    assert_eq!(counts.data_reads.load_seq_cst(), 0);
+    assert!(counts.wakes.load_seq_cst() > 0);
     assert!(future.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 64);
+    assert_eq!(counts.data_reads.load_seq_cst(), 64);
     assert!(future.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 128);
+    assert_eq!(counts.data_reads.load_seq_cst(), 128);
     let Poll::Ready(result) = future.as_mut().poll(&mut cx) else {
         panic!("read completes")
     };
@@ -914,7 +913,7 @@ fn test_io_errors_before_and_after_a_yield_keep_path_and_kind() {
         let mut future = std::pin::pin!(operation);
         if error_call == 65 {
             assert!(future.as_mut().poll(&mut cx).is_pending());
-            assert_eq!(counts.data_reads.load(Ordering::SeqCst), 64);
+            assert_eq!(counts.data_reads.load_seq_cst(), 64);
         }
         let Poll::Ready(result) = future.as_mut().poll(&mut cx) else {
             panic!("injected I/O error returns immediately")
@@ -936,12 +935,12 @@ fn test_dropping_after_first_yield_releases_reader_without_more_reads() {
     let mut cx = Context::from_waker(&waker);
     let mut future = Box::pin(operation);
     assert!(future.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 64);
+    assert_eq!(counts.data_reads.load_seq_cst(), 64);
     drop(future);
-    assert_eq!(counts.drops.load(Ordering::SeqCst), 1);
-    let calls = counts.calls.load(Ordering::SeqCst);
-    assert_eq!(counts.data_reads.load(Ordering::SeqCst), 64);
-    assert_eq!(counts.calls.load(Ordering::SeqCst), calls);
+    assert_eq!(counts.drops.load_seq_cst(), 1);
+    let calls = counts.calls.load_seq_cst();
+    assert_eq!(counts.data_reads.load_seq_cst(), 64);
+    assert_eq!(counts.calls.load_seq_cst(), calls);
 }
 
 #[test]
@@ -961,12 +960,12 @@ fn test_two_aggregate_futures_make_independent_progress_when_alternated() {
     let mut future_b = std::pin::pin!(operation_b);
     assert!(future_a.as_mut().poll(&mut cx_a).is_pending());
     assert!(future_b.as_mut().poll(&mut cx_b).is_pending());
-    assert_eq!(counts_a.data_reads.load(Ordering::SeqCst), 64);
-    assert_eq!(counts_b.data_reads.load(Ordering::SeqCst), 64);
+    assert_eq!(counts_a.data_reads.load_seq_cst(), 64);
+    assert_eq!(counts_b.data_reads.load_seq_cst(), 64);
     assert!(future_b.as_mut().poll(&mut cx_b).is_pending());
     assert!(future_a.as_mut().poll(&mut cx_a).is_pending());
-    assert_eq!(counts_a.data_reads.load(Ordering::SeqCst), 128);
-    assert_eq!(counts_b.data_reads.load(Ordering::SeqCst), 128);
+    assert_eq!(counts_a.data_reads.load_seq_cst(), 128);
+    assert_eq!(counts_b.data_reads.load_seq_cst(), 128);
     let Poll::Ready(result_a) = future_a.as_mut().poll(&mut cx_a) else {
         panic!("read_all complete")
     };

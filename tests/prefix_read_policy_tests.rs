@@ -12,7 +12,6 @@ mod common;
 mod support;
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 #[cfg(feature = "async")]
 use qubit_fs::AsyncFileSystem;
@@ -63,9 +62,9 @@ fn assert_prefix(async_mode: bool) {
     }
     .unwrap();
     assert_eq!(result.bytes(), b"abc");
-    assert_eq!(observations.opens.load(Ordering::SeqCst), 1);
-    assert_eq!(observations.stats.load(Ordering::SeqCst), 0);
-    assert_eq!(observations.read_bytes.load(Ordering::SeqCst), 3);
+    assert_eq!(observations.opens.load_seq_cst(), 1);
+    assert_eq!(observations.stats.load_seq_cst(), 0);
+    assert_eq!(observations.read_bytes.load_seq_cst(), 3);
     assert_eq!(observations.seen.lock().unwrap()[0].length(), Some(3));
 }
 
@@ -145,7 +144,7 @@ fn test_prefix_outcome_eof_and_zero_limit() {
     let zero = filesystem.read_prefix(&path, ReadOptions::default(), 0).unwrap();
     assert!(zero.bytes().is_empty());
     assert_eq!(zero.termination(), PrefixReadTermination::LimitReached);
-    assert_eq!(observations.opens.load(Ordering::SeqCst), 2);
+    assert_eq!(observations.opens.load_seq_cst(), 2);
 }
 
 #[cfg(feature = "async")]
@@ -216,20 +215,20 @@ fn check_case(
                 .unwrap()
                 .read_prefix(&path, options.clone(), maximum)
         };
-        assert_eq!(observations.stats.load(Ordering::SeqCst), 0);
+        assert_eq!(observations.stats.load_seq_cst(), 0);
         match &expected {
             Ok((seen, bytes)) => {
                 assert_eq!(result.unwrap().bytes(), *bytes);
-                assert_eq!(observations.opens.load(Ordering::SeqCst), 1);
+                assert_eq!(observations.opens.load_seq_cst(), 1);
                 assert_eq!(observations.seen.lock().unwrap().as_slice(), std::slice::from_ref(seen));
-                assert_eq!(observations.read_bytes.load(Ordering::SeqCst), bytes.len());
+                assert_eq!(observations.read_bytes.load_seq_cst(), bytes.len());
             }
             Err(kind) => {
                 let error = result.unwrap_err();
                 assert_eq!(error.kind(), *kind);
                 assert_eq!(error.path(), Some(&path));
-                assert_eq!(observations.opens.load(Ordering::SeqCst), 0);
-                assert_eq!(observations.read_bytes.load(Ordering::SeqCst), 0);
+                assert_eq!(observations.opens.load_seq_cst(), 0);
+                assert_eq!(observations.read_bytes.load_seq_cst(), 0);
             }
         }
     }
@@ -432,8 +431,8 @@ fn test_provider_failures_preserve_sources_and_do_not_retry() {
                 source = next;
             }
             assert_eq!(source.to_string(), "prefix provider source");
-            assert_eq!(observations.opens.load(Ordering::SeqCst), 1);
-            assert_eq!(observations.stats.load(Ordering::SeqCst), 0);
+            assert_eq!(observations.opens.load_seq_cst(), 1);
+            assert_eq!(observations.stats.load_seq_cst(), 0);
         }
     }
 }

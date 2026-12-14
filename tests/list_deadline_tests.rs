@@ -13,7 +13,6 @@ mod common;
 mod support;
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use qubit_fs::AsyncFileSystem;
@@ -50,12 +49,12 @@ fn test_dropping_unpolled_next_has_no_side_effects() {
     .unwrap();
     drop(stream.next_entry_async());
     assert_eq!(stream.state(), DirectoryStreamState::Open);
-    assert_eq!(observations.next_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(observations.next_calls.load_seq_cst(), 0);
     let error = common::poll_support::ready(stream.next_entry_async()).unwrap_err();
     assert_eq!(error.kind(), FsErrorKind::ResourceLimitExceeded);
     assert_eq!(error.path(), None);
     assert_eq!(stream.state(), DirectoryStreamState::Failed);
-    assert_eq!(observations.next_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(observations.next_calls.load_seq_cst(), 0);
     assert_eq!(
         common::poll_support::ready(stream.next_entry_async())
             .unwrap_err()
@@ -85,10 +84,10 @@ fn test_ready_next_consumes_exactly_one_entry() {
         common::poll_support::ready(filesystem.list(&ListScope::Namespace, ListOptions::object_keys())).unwrap();
     for (index, expected) in ["a", "b"].into_iter().enumerate() {
         drop(stream.next_entry_async());
-        assert_eq!(observations.next_calls.load(Ordering::SeqCst), index);
+        assert_eq!(observations.next_calls.load_seq_cst(), index);
         let entry = common::poll_support::ready(stream.next_entry_async()).unwrap().unwrap();
         assert_eq!(entry.path.as_str(), expected);
-        assert_eq!(observations.next_calls.load(Ordering::SeqCst), index + 1);
+        assert_eq!(observations.next_calls.load_seq_cst(), index + 1);
         assert_eq!(stream.state(), DirectoryStreamState::Open);
     }
     assert!(
@@ -96,6 +95,6 @@ fn test_ready_next_consumes_exactly_one_entry() {
             .unwrap()
             .is_none()
     );
-    assert_eq!(observations.next_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(observations.next_calls.load_seq_cst(), 3);
     assert_eq!(stream.state(), DirectoryStreamState::Exhausted);
 }

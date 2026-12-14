@@ -16,8 +16,7 @@ use std::future::Future;
 use std::future::poll_fn;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -110,14 +109,14 @@ impl std::fmt::Display for SourceMarker {
 impl std::error::Error for SourceMarker {}
 impl Drop for Session {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
     }
 }
 impl AsyncRandomAccessReadSession for Session {
     fn read_at_async<'a>(self: Pin<&'a mut Self>, offset: u64, out: &'a mut [u8]) -> SpiFuture<'a, FsResult<usize>> {
         Box::pin(async move {
             let this = self.get_mut();
-            let call = this.reads.fetch_add(1, Ordering::SeqCst);
+            let call = this.reads.seq_cst().fetch_add(1);
             if this.pending_first && call == 0 {
                 if let Some(first) = out.first_mut() {
                     *first = b'P';
@@ -235,7 +234,7 @@ impl AsyncFileSystemSpi for Provider {
         &'a self,
         r: OpenReaderRequest<'a>,
     ) -> SpiFuture<'a, FsResult<OpenedAsyncRandomAccessReader>> {
-        self.opens.fetch_add(1, Ordering::SeqCst);
+        self.opens.seq_cst().fetch_add(1);
         let reads = self.reads.clone();
         let drops = self.drops.clone();
         let mode = self.mode;
@@ -301,21 +300,21 @@ fn test_async_unpolled_and_cancelled_reads_leave_session_reusable() {
         let unpolled = reader.read_at(4, &mut out);
         drop(unpolled);
     }
-    assert_eq!(0, provider.reads.load(Ordering::SeqCst));
+    assert_eq!(0, provider.reads.load_seq_cst());
     assert_eq!([0xCC; 2], out);
     {
         let mut pending = std::pin::pin!(reader.read_at(4, &mut out));
         let mut cx = Context::from_waker(Waker::noop());
         assert!(pending.as_mut().poll(&mut cx).is_pending());
     }
-    assert_eq!(1, provider.reads.load(Ordering::SeqCst));
+    assert_eq!(1, provider.reads.load_seq_cst());
     assert_eq!([b'P', 0xCC], out);
     assert_eq!(2, ready(reader.read_at(0, &mut out)).unwrap());
     assert_eq!(*b"AA", out);
-    assert_eq!(2, provider.reads.load(Ordering::SeqCst));
-    assert_eq!(1, provider.opens.load(Ordering::SeqCst));
+    assert_eq!(2, provider.reads.load_seq_cst());
+    assert_eq!(1, provider.opens.load_seq_cst());
     drop(reader);
-    assert_eq!(1, provider.drops.load(Ordering::SeqCst));
+    assert_eq!(1, provider.drops.load_seq_cst());
 }
 
 #[test]
@@ -339,7 +338,7 @@ fn test_async_open_preflight_matches_sync_error_classification() {
         assert_eq!(FsOperation::OpenReader, error.operation());
         assert_eq!(Some(&path), error.path());
         assert_eq!(Some("fixture"), error.provider());
-        assert_eq!(0, provider.opens.load(Ordering::SeqCst));
+        assert_eq!(0, provider.opens.load_seq_cst());
     }
     let error =
         ready(fs.open_random_access_reader(&Path::parse("relative").unwrap(), ReadOptions::default())).unwrap_err();
@@ -347,11 +346,11 @@ fn test_async_open_preflight_matches_sync_error_classification() {
     assert_eq!(FsOperation::OpenReader, error.operation());
     assert_eq!(Some("relative"), error.path().map(Path::as_str));
     assert_eq!(Some("fixture"), error.provider());
-    assert_eq!(0, provider.opens.load(Ordering::SeqCst));
+    assert_eq!(0, provider.opens.load_seq_cst());
     let zero_offset = ready(fs.open_random_access_reader(&path, ReadOptions::default().with_offset(Some(0)))).unwrap();
     assert_eq!(6, zero_offset.len());
     drop(zero_offset);
-    assert_eq!(1, provider.opens.load(Ordering::SeqCst));
+    assert_eq!(1, provider.opens.load_seq_cst());
 }
 
 #[test]
@@ -384,7 +383,7 @@ fn test_async_envelope_contract_errors_release_session() {
         assert_eq!(expected_operation, error.operation());
         assert_eq!(Some(&path), error.path());
         assert_eq!(Some("fixture"), error.provider());
-        assert_eq!(1, provider.drops.load(Ordering::SeqCst));
+        assert_eq!(1, provider.drops.load_seq_cst());
     }
 }
 
@@ -410,10 +409,10 @@ fn test_async_object_key_random_access_uses_known_length_and_same_session() {
     assert_eq!(2, ready(reader.read_at(4, &mut second)).unwrap());
     assert_eq!(*b"AA", first);
     assert_eq!(*b"AA", second);
-    assert_eq!(1, provider.opens.load(Ordering::SeqCst));
-    assert_eq!(2, provider.reads.load(Ordering::SeqCst));
+    assert_eq!(1, provider.opens.load_seq_cst());
+    assert_eq!(2, provider.reads.load_seq_cst());
     drop(reader);
-    assert_eq!(1, provider.drops.load(Ordering::SeqCst));
+    assert_eq!(1, provider.drops.load_seq_cst());
 }
 
 #[test]
@@ -425,9 +424,9 @@ fn test_async_zero_length_object_returns_zero_without_provider_read() {
     let mut reader = ready(filesystem.open_random_access_reader(&path, ReadOptions::default())).unwrap();
     assert_eq!(0, reader.len());
     assert_eq!(0, ready(reader.read_at(0, &mut [0; 1])).unwrap());
-    assert_eq!(0, provider.reads.load(Ordering::SeqCst));
+    assert_eq!(0, provider.reads.load_seq_cst());
     drop(reader);
-    assert_eq!(1, provider.drops.load(Ordering::SeqCst));
+    assert_eq!(1, provider.drops.load_seq_cst());
 }
 
 #[test]
@@ -518,7 +517,7 @@ fn test_async_provider_error_context_is_preserved_or_filled_independently() {
         assert_eq!(Some(&target), error.target());
         assert_eq!(Some(&failure_target), error.failure_target());
         assert!(std::error::Error::source(&error).unwrap().is::<SourceMarker>());
-        assert_eq!(1, provider.reads.load(Ordering::SeqCst));
+        assert_eq!(1, provider.reads.load_seq_cst());
     }
 }
 
@@ -531,24 +530,24 @@ fn test_async_empty_eof_overflow_and_finite_range_limit_do_not_dispatch() {
     let mut reader = ready(fs.open_random_access_reader(&path, ReadOptions::default())).unwrap();
     assert_eq!(0, ready(reader.read_at(0, &mut [])).unwrap());
     assert_eq!(0, ready(reader.read_at(6, &mut [0; 1])).unwrap());
-    assert_eq!(0, provider.reads.load(Ordering::SeqCst));
+    assert_eq!(0, provider.reads.load_seq_cst());
 
     let overflow = ready(reader.read_at(u64::MAX, &mut [0; 2])).unwrap_err();
     assert_eq!(FsErrorKind::InvalidOptions, overflow.kind());
     assert_eq!(FsOperation::Read, overflow.operation());
     assert_eq!(Some(&path), overflow.path());
     assert_eq!(Some("fixture"), overflow.provider());
-    assert_eq!(0, provider.reads.load(Ordering::SeqCst));
+    assert_eq!(0, provider.reads.load_seq_cst());
 
     let over_limit = ready(reader.read_at(0, &mut [0; 3])).unwrap_err();
     assert_eq!(FsErrorKind::ResourceLimitExceeded, over_limit.kind());
     assert_eq!(FsOperation::Read, over_limit.operation());
     assert_eq!(Some(&path), over_limit.path());
     assert_eq!(Some("fixture"), over_limit.provider());
-    assert_eq!(0, provider.reads.load(Ordering::SeqCst));
+    assert_eq!(0, provider.reads.load_seq_cst());
 
     assert_eq!(2, ready(reader.read_at(0, &mut [0; 2])).unwrap());
-    assert_eq!(1, provider.reads.load(Ordering::SeqCst));
+    assert_eq!(1, provider.reads.load_seq_cst());
 }
 
 #[test]
@@ -566,7 +565,7 @@ fn test_async_operation_undeclared_is_rejected_without_spi_call() {
     assert_eq!(FsOperation::OpenReader, error.operation());
     assert_eq!(Some(&path), error.path());
     assert_eq!(Some("fixture"), error.provider());
-    assert_eq!(0, provider.opens.load(Ordering::SeqCst));
+    assert_eq!(0, provider.opens.load_seq_cst());
 }
 
 struct DefaultAsyncProvider;

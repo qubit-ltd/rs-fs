@@ -9,8 +9,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use qubit_fs::FsError;
 use qubit_fs::FsResult;
@@ -90,7 +89,7 @@ impl RecordingProvider {
 
     /// Records one open and selects bytes as requested by the facade.
     fn open(&self, request: OpenReaderRequest<'_>) -> FsResult<(OpenedFileInfo, RecordingReader)> {
-        self.observations.opens.fetch_add(1, Ordering::SeqCst);
+        self.observations.opens.seq_cst().fetch_add(1);
         let options = request.options().options().clone();
         self.observations.seen.lock().unwrap().push(options.clone());
         if matches!(self.fault, Fault::Open) {
@@ -116,7 +115,7 @@ impl RecordingProvider {
 
     /// Makes accidental metadata probing observable and unsuccessful.
     fn unexpected_stat(&self) -> FsResult<StatResponse> {
-        self.observations.stats.fetch_add(1, Ordering::SeqCst);
+        self.observations.stats.seq_cst().fetch_add(1);
         Err(FsError::new(
             FsErrorKind::UnsupportedOperation,
             FsOperation::Stat,
@@ -178,7 +177,7 @@ impl RecordingReader {
         let count = output.len().min(self.bytes.len() - self.position);
         output[..count].copy_from_slice(&self.bytes[self.position..self.position + count]);
         self.position += count;
-        self.observations.read_bytes.fetch_add(count, Ordering::SeqCst);
+        self.observations.read_bytes.seq_cst().fetch_add(count);
         count
     }
 }

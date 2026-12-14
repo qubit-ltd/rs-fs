@@ -8,7 +8,6 @@
 //! Listing scopes keep namespace queries distinct from resource paths.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 #[cfg(feature = "async")]
 use qubit_fs::AsyncFileSystem;
@@ -103,7 +102,7 @@ fn check_listing(
                     actual,
                     entries.iter().map(|entry| entry.path.clone()).collect::<Vec<_>>()
                 );
-                assert_eq!(observations.list_calls.load(Ordering::SeqCst), 1);
+                assert_eq!(observations.list_calls.load_seq_cst(), 1);
                 assert_eq!(observations.requests.lock().unwrap()[0].0, scope);
             }
             Err((kind, opened)) => {
@@ -113,7 +112,7 @@ fn check_listing(
                 if !opened {
                     assert_eq!(error.path(), scope.path());
                 }
-                assert_eq!(observations.list_calls.load(Ordering::SeqCst), usize::from(opened));
+                assert_eq!(observations.list_calls.load_seq_cst(), usize::from(opened));
             }
         }
     }
@@ -303,14 +302,14 @@ fn test_namespace_enforces_provider_path_constraints() {
                         assert_eq!(error.path().unwrap().as_str(), "/a");
                         assert_eq!(error.provider(), Some("scope-test"));
                         assert_eq!(stream.state(), DirectoryStreamState::Failed);
-                        assert_eq!(observations.next_calls.load(Ordering::SeqCst), 1);
+                        assert_eq!(observations.next_calls.load_seq_cst(), 1);
                         assert_eq!(
                             common::poll_support::ready(stream.next_entry_async())
                                 .unwrap_err()
                                 .kind(),
                             FsErrorKind::InvalidState
                         );
-                        assert_eq!(observations.next_calls.load(Ordering::SeqCst), 1);
+                        assert_eq!(observations.next_calls.load_seq_cst(), 1);
                     } else {
                         let first = result.unwrap().unwrap();
                         assert_eq!(first.path, Path::parse_literal(names[0]).unwrap());
@@ -346,9 +345,9 @@ fn test_namespace_enforces_provider_path_constraints() {
                     assert_eq!(error.path().unwrap().as_str(), "/a");
                     assert_eq!(error.provider(), Some("scope-test"));
                     assert_eq!(stream.state(), DirectoryStreamState::Failed);
-                    assert_eq!(observations.next_calls.load(Ordering::SeqCst), 1);
+                    assert_eq!(observations.next_calls.load_seq_cst(), 1);
                     assert_eq!(stream.next_entry().unwrap_err().kind(), FsErrorKind::InvalidState);
-                    assert_eq!(observations.next_calls.load(Ordering::SeqCst), 1);
+                    assert_eq!(observations.next_calls.load_seq_cst(), 1);
                 } else {
                     let first = result.unwrap().unwrap();
                     assert_eq!(first.path, Path::parse_literal(names[0]).unwrap());
@@ -362,7 +361,7 @@ fn test_namespace_enforces_provider_path_constraints() {
                     assert_eq!(stream.state(), DirectoryStreamState::Exhausted);
                 }
             }
-            assert_eq!(observations.list_calls.load(Ordering::SeqCst), 1);
+            assert_eq!(observations.list_calls.load_seq_cst(), 1);
         }
     }
 }

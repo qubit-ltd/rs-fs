@@ -12,8 +12,7 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use qubit_fs::FileSystem;
 use qubit_fs::FsError;
@@ -75,7 +74,7 @@ impl Input for ScriptReader {
     type Item = u8;
 
     unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> io::Result<usize> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         let target = &mut output[index..index + count];
         loop {
             if let Some((bytes, position)) = self.data {
@@ -239,7 +238,7 @@ fn assert_safe_read(script: Vec<Step>, expected: &[u8], expected_calls: usize) {
         .read_all(&path, ReadOptions::default(), 128)
         .expect("safe interruption should retry");
     assert_eq!(expected, bytes);
-    assert_eq!(expected_calls, calls.load(Ordering::SeqCst));
+    assert_eq!(expected_calls, calls.load_seq_cst());
 }
 
 #[test]
@@ -299,7 +298,7 @@ fn assert_unsafe_typed_stops(effect: FsEffectState) {
         source = current.source();
     }
     assert!(has_marker, "typed source marker must survive the stream boundary");
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 }
 
 #[test]
@@ -326,7 +325,7 @@ fn test_read_all_preserves_typed_error_provider() {
     assert_eq!(Some(CUSTOM_PROVIDER_ID), error.provider());
     assert_eq!(Some(FsEffectState::Applied), error.effect_state());
     assert!(Error::source(&error).is_some_and(|source| source.is::<SourceMarker>()));
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 }
 
 #[test]
@@ -346,7 +345,7 @@ fn test_read_all_returns_non_interruption_error_without_retry() {
             .downcast_ref::<io::Error>()
             .is_some_and(|source| source.kind() == io::ErrorKind::Other)
     }));
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 }
 
 #[test]
@@ -372,7 +371,7 @@ fn test_direct_read_fully_stops_on_unsafe_interruption() {
     assert_eq!(Some(FsEffectState::Applied), typed.effect_state());
     assert_eq!(Some(&path), typed.path());
     assert_eq!(Some(PROVIDER_ID), typed.provider());
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 }
 
 #[test]
@@ -408,7 +407,7 @@ fn test_direct_aggregate_reads_stop_on_each_unsafe_typed_effect() {
             assert_eq!(Some(&path), typed.path());
             assert_eq!(Some(PROVIDER_ID), typed.provider());
             assert!(Error::source(typed).is_some_and(|source| source.is::<SourceMarker>()));
-            assert_eq!(1, calls.load(Ordering::SeqCst));
+            assert_eq!(1, calls.load_seq_cst());
         }
     }
 }
@@ -427,7 +426,7 @@ fn test_direct_aggregate_reads_retry_safe_interruption() {
                 assert_eq!(5, reader.read_fully(&mut output).expect("safe interruption retries"));
             }
             assert_eq!(b"after", &output);
-            assert_eq!(2, calls.load(Ordering::SeqCst));
+            assert_eq!(2, calls.load_seq_cst());
         }
     }
     for use_exactly in [false, true] {
@@ -444,7 +443,7 @@ fn test_direct_aggregate_reads_retry_safe_interruption() {
             );
         }
         assert_eq!(b"after", &output);
-        assert_eq!(2, calls.load(Ordering::SeqCst));
+        assert_eq!(2, calls.load_seq_cst());
     }
 }
 
@@ -468,7 +467,7 @@ fn test_direct_read_preserves_unsafe_payload_and_partial_buffer() {
     assert_eq!(FsErrorKind::Interrupted, typed.kind());
     assert_eq!(Some(FsEffectState::Applied), typed.effect_state());
     assert_eq!(b"ab", &output[..2]);
-    assert_eq!(2, calls.load(Ordering::SeqCst));
+    assert_eq!(2, calls.load_seq_cst());
 
     let (fs, calls) = filesystem([
         Step::TypedInterrupted(TypedEffect::State(FsEffectState::Applied)),
@@ -488,7 +487,7 @@ fn test_direct_read_preserves_unsafe_payload_and_partial_buffer() {
     assert_eq!(Some(&path), typed.path());
     assert_eq!(Some(PROVIDER_ID), typed.provider());
     assert!(Error::source(typed).is_some_and(|source| source.is::<SourceMarker>()));
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 }
 
 #[test]
@@ -506,7 +505,7 @@ fn test_direct_aggregate_reads_return_ordinary_errors_without_retry() {
         .expect_err("ordinary errors must be returned");
         assert_eq!(io::ErrorKind::Other, error.kind());
         assert_eq!("scripted ordinary read error", error.to_string());
-        assert_eq!(1, calls.load(Ordering::SeqCst));
+        assert_eq!(1, calls.load_seq_cst());
     }
 }
 
@@ -528,14 +527,14 @@ fn test_direct_read_reclassifies_conflicting_typed_error_but_preserves_other_err
     assert_eq!(Some(&path), typed.path());
     assert_eq!(Some(PROVIDER_ID), typed.provider());
     assert!(Error::source(typed).is_some_and(|source| source.is::<SourceMarker>()));
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 
     let (fs, calls) = filesystem([Step::OrdinaryError, Step::Eof]);
     let mut reader = fs.open_reader(&path, ReadOptions::default()).expect("reader");
     let error = reader.read(&mut output).expect_err("ordinary error");
     assert_eq!(io::ErrorKind::Other, error.kind());
     assert_eq!("scripted ordinary read error", error.to_string());
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 }
 
 fn assert_safe_prefix(script: Vec<Step>, expected: &[u8], expected_calls: usize) {
@@ -546,7 +545,7 @@ fn assert_safe_prefix(script: Vec<Step>, expected: &[u8], expected_calls: usize)
         .expect("safe interruption should retry");
     assert_eq!(expected, outcome.bytes());
     assert_eq!(PrefixReadTermination::StreamEnded, outcome.termination());
-    assert_eq!(expected_calls, calls.load(Ordering::SeqCst));
+    assert_eq!(expected_calls, calls.load_seq_cst());
 }
 
 #[test]
@@ -612,7 +611,7 @@ fn test_read_prefix_stops_on_typed_interruption_with_uncertain_or_applied_effect
             source = current.source();
         }
         assert!(has_marker, "typed source marker must survive the stream boundary");
-        assert_eq!(1, calls.load(Ordering::SeqCst));
+        assert_eq!(1, calls.load_seq_cst());
     }
 }
 
@@ -629,7 +628,7 @@ fn test_read_prefix_preserves_typed_error_provider() {
     assert_eq!(Some(CUSTOM_PROVIDER_ID), error.provider());
     assert_eq!(Some(FsEffectState::Applied), error.effect_state());
     assert!(Error::source(&error).is_some_and(|source| source.is::<SourceMarker>()));
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 }
 
 #[test]
@@ -649,7 +648,7 @@ fn test_read_prefix_returns_non_interruption_error_without_retry() {
             .downcast_ref::<io::Error>()
             .is_some_and(|source| source.kind() == io::ErrorKind::Other)
     }));
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 }
 
 #[test]
@@ -661,5 +660,5 @@ fn test_read_prefix_limit_ends_without_extra_stream_probe() {
         .expect("prefix");
     assert_eq!(b"abc", outcome.bytes());
     assert_eq!(PrefixReadTermination::LimitReached, outcome.termination());
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 }
