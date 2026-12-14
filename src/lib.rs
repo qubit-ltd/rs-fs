@@ -34,8 +34,7 @@
 //!
 //! ```rust
 //! use std::sync::Arc;
-//! use std::sync::atomic::AtomicUsize;
-//! use std::sync::atomic::Ordering;
+//! use qubit_atomic::atomic::primitive::AtomicUsize;
 //!
 //! use qubit_fs::FileSystem;
 //! use qubit_fs::FsError;
@@ -80,7 +79,7 @@
 //!     }
 //!
 //!     fn stat(&self, _request: StatRequest<'_>) -> FsResult<StatResponse> {
-//!         self.0.fetch_add(1, Ordering::SeqCst);
+//!         self.0.seq_cst().fetch_add(1);
 //!         Err(FsError::new(
 //!             FsErrorKind::UnsupportedOperation,
 //!             qubit_fs::error::FsOperation::Stat,
@@ -95,7 +94,7 @@
 //! let relative = Path::parse("report.txt").expect("valid logical path");
 //! let error = filesystem.stat(&relative).expect_err("relative path rejected");
 //! assert_eq!(FsErrorKind::InvalidPath, error.kind());
-//! assert_eq!(0, calls.load(Ordering::SeqCst));
+//! assert_eq!(0, calls.load_seq_cst());
 //!
 //! #[cfg(feature = "async")]
 //! {
@@ -118,7 +117,7 @@
 //!             _request: StatRequest<'a>,
 //!         ) -> SpiFuture<'a, FsResult<StatResponse>> {
 //!             Box::pin(async move {
-//!                 self.0.fetch_add(1, Ordering::SeqCst);
+//!                 self.0.seq_cst().fetch_add(1);
 //!                 Err(FsError::new(
 //!                     FsErrorKind::UnsupportedOperation,
 //!                     qubit_fs::error::FsOperation::Stat,
@@ -137,7 +136,7 @@
 //!         panic!("relative path validation should complete immediately")
 //!     };
 //!     assert_eq!(FsErrorKind::InvalidPath, error.kind());
-//!     assert_eq!(0, calls.load(Ordering::SeqCst));
+//!     assert_eq!(0, calls.load_seq_cst());
 //! }
 //! ```
 //!

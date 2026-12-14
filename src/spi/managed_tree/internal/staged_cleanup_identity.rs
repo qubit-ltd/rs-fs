@@ -106,23 +106,24 @@ mod tests {
     use qubit_operation::ShutdownMode;
 
     use super::StagedCleanupIdentity;
+    use qubit_atomic::atomic::primitive::{AtomicBool, AtomicUsize};
 
     #[derive(Default)]
-    struct Counter(std::sync::atomic::AtomicUsize);
+    struct Counter(AtomicUsize);
 
     impl Wake for Counter {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
     struct ReentrantWake {
         gate: Arc<StagedCleanupIdentity>,
-        observed_ready: std::sync::atomic::AtomicBool,
+        observed_ready: AtomicBool,
     }
 
     impl Wake for ReentrantWake {
@@ -134,19 +135,19 @@ mod tests {
             let mut future = Box::pin(self.gate.wait());
             let mut context = Context::from_waker(Waker::noop());
             let ready = matches!(future.as_mut().poll(&mut context), Poll::Ready(_));
-            self.observed_ready.store(ready, std::sync::atomic::Ordering::SeqCst);
+            self.observed_ready.store_seq_cst(ready);
         }
     }
 
     struct ReentrantDrop {
         gate: Arc<StagedCleanupIdentity>,
-        observed_drop: Arc<std::sync::atomic::AtomicBool>,
-        observed_wake: Arc<std::sync::atomic::AtomicBool>,
+        observed_drop: Arc<AtomicBool>,
+        observed_wake: Arc<AtomicBool>,
     }
 
     impl Wake for ReentrantDrop {
         fn wake(self: Arc<Self>) {
-            self.observed_wake.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.observed_wake.store_seq_cst(true);
         }
     }
 
@@ -155,7 +156,7 @@ mod tests {
             let mut future = Box::pin(self.gate.wait());
             let mut context = Context::from_waker(Waker::noop());
             let observed = matches!(future.as_mut().poll(&mut context), Poll::Pending | Poll::Ready(_));
-            self.observed_drop.store(observed, std::sync::atomic::Ordering::SeqCst);
+            self.observed_drop.store_seq_cst(observed);
         }
     }
 
@@ -194,7 +195,7 @@ mod tests {
         let mut future = Box::pin(gate.wait());
         assert!(matches!(future.as_mut().poll(&mut context), Poll::Pending));
         gate.set(id);
-        assert_eq!(counter.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(counter.0.load_seq_cst(), 1);
         assert!(matches!(future.as_mut().poll(&mut context), Poll::Ready(actual) if actual == id));
         gate.set(id);
     }
@@ -217,8 +218,8 @@ mod tests {
             Poll::Pending
         ));
         gate.set(id);
-        assert_eq!(first.0.load(std::sync::atomic::Ordering::SeqCst), 0);
-        assert_eq!(second.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(first.0.load_seq_cst(), 0);
+        assert_eq!(second.0.load_seq_cst(), 1);
     }
 
     #[test]
@@ -226,7 +227,7 @@ mod tests {
         let gate = Arc::new(StagedCleanupIdentity::new());
         let callback = Arc::new(ReentrantWake {
             gate: Arc::clone(&gate),
-            observed_ready: std::sync::atomic::AtomicBool::new(false),
+            observed_ready: AtomicBool::new(false),
         });
         let waker = Waker::from(Arc::clone(&callback));
         let id = resource_id();
@@ -236,14 +237,14 @@ mod tests {
             Poll::Pending
         ));
         gate.set(id);
-        assert!(callback.observed_ready.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(callback.observed_ready.load_seq_cst());
     }
 
     #[test]
     fn test_replaced_waker_drop_can_reenter_without_holding_the_state_lock() {
         let gate = Arc::new(StagedCleanupIdentity::new());
-        let observed_drop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let observed_wake = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let observed_drop = Arc::new(AtomicBool::new(false));
+        let observed_wake = Arc::new(AtomicBool::new(false));
         let old_waker = Waker::from(Arc::new(ReentrantDrop {
             gate: Arc::clone(&gate),
             observed_drop: Arc::clone(&observed_drop),
@@ -260,7 +261,7 @@ mod tests {
             future.as_mut().poll(&mut Context::from_waker(new_waker)),
             Poll::Pending
         ));
-        assert!(observed_drop.load(std::sync::atomic::Ordering::SeqCst));
-        assert!(!observed_wake.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(observed_drop.load_seq_cst());
+        assert!(!observed_wake.load_seq_cst());
     }
 }

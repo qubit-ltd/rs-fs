@@ -458,8 +458,7 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::PoisonError;
     use std::sync::TryLockError;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::atomic::primitive::AtomicBool;
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
@@ -515,7 +514,7 @@ mod tests {
                 return;
             }
             let blocked = matches!(updater_staged.state.try_lock(), Err(TryLockError::WouldBlock));
-            updater_observed_lock.store(blocked, Ordering::SeqCst);
+            updater_observed_lock.store_seq_cst(blocked);
             let (released_lock, condition) = &*updater_released;
             *lock(released_lock) = true;
             condition.notify_one();
@@ -531,7 +530,7 @@ mod tests {
             )
             .expect("the compared version should be captured in the request");
         updater.join().expect("the concurrent version update should finish");
-        assert!(observed_lock.load(Ordering::SeqCst));
+        assert!(observed_lock.load_seq_cst());
         assert_eq!(request.validated_version, Some("version-before-update".into()));
 
         assert_eq!(

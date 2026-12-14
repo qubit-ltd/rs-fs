@@ -8,8 +8,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::task::Context;
 use std::task::Poll;
 
@@ -61,7 +60,7 @@ impl MemoryReadProvider {
     }
 
     pub fn io_started(&self) -> bool {
-        self.reads.load(Ordering::SeqCst)
+        self.reads.load_seq_cst()
     }
 }
 
@@ -107,7 +106,7 @@ impl MemoryRead {
     }
 
     fn finished(&self) -> bool {
-        self.done.load(Ordering::SeqCst)
+        self.done.load_seq_cst()
     }
 }
 
@@ -175,17 +174,17 @@ impl PreparedExternalOperation<Vec<u8>, FsOperationFailure> for MemoryRead {
     }
 
     fn activate(self: Arc<Self>, _: OperationScope) -> Result<(), ExecutionFailure> {
-        self.io_started.store(true, Ordering::SeqCst);
+        self.io_started.store_seq_cst(true);
         self.request.lock().expect("request mutex poisoned").take();
         *self.outcome.lock().expect("outcome mutex poisoned") =
             Some(OperationOutcome::Succeeded(b"report ready".to_vec()));
-        self.done.store(true, Ordering::SeqCst);
+        self.done.store_seq_cst(true);
         Ok(())
     }
 
     fn abandon(self: Arc<Self>) {
         self.request.lock().expect("request mutex poisoned").take();
-        self.done.store(true, Ordering::SeqCst);
+        self.done.store_seq_cst(true);
     }
 
     fn poll_take_outcome(&self, _: &mut Context<'_>) -> Poll<OperationOutcome<Vec<u8>, FsOperationFailure>> {
