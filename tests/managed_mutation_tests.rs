@@ -10,10 +10,8 @@ use std::sync::Arc;
 #[cfg(feature = "async")]
 use std::sync::Mutex;
 #[cfg(feature = "async")]
-#[cfg(feature = "async")]
-
-#[cfg(feature = "async")]
 use qubit_atomic::atomic::primitive::AtomicUsize;
+#[cfg(feature = "async")]
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FsEffectFact;
 use qubit_fs::FsEffectSlotPool;
