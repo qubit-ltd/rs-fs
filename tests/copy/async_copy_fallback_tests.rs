@@ -10,13 +10,13 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FsResult;
 use qubit_fs::Path;
@@ -152,7 +152,7 @@ fn test_async_copy_fairness_cancel_preserves_progress() {
 
 /// Repolls a deterministic test future when its provider intentionally yields.
 fn ready_repoll<F: Future>(future: F) -> F::Output {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     let mut context = Context::from_waker(Waker::noop());
     for _ in 0..100_000 {
         if let Poll::Ready(output) = future.as_mut().poll(&mut context) {

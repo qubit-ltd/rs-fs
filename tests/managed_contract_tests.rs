@@ -14,8 +14,8 @@ use std::sync::Mutex;
 use std::task::Context;
 use std::task::Poll;
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::AsyncFsOperation;
 use qubit_fs::FsEffectFact;
 use qubit_fs::FsEffectSlotPool;
@@ -224,7 +224,7 @@ fn test_effect_observer_waits_for_final_facts_in_sync_and_async_paths() {
 
     let async_reservation = pool.reserve().unwrap();
     let async_observer = async_reservation.observer();
-    let mut wait = Box::pin(async_observer.wait_final_async());
+    let mut wait = std::pin::pin!(async_observer.wait_final_async());
     let waker = std::task::Waker::noop();
     let mut context = Context::from_waker(waker);
     assert!(matches!(wait.as_mut().poll(&mut context), Poll::Pending));

@@ -510,13 +510,13 @@ mod tests {
     use std::io::Result as IoResult;
     use std::pin::Pin;
     use std::sync::Arc;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
     use std::time::Duration;
     use std::time::Instant;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_io::AsyncInput;
     use qubit_io::AsyncOutput;
 
@@ -1102,7 +1102,7 @@ mod tests {
             calls: calls.clone(),
             ..WriteTestConfig::default()
         });
-        let mut future = Box::pin(operation.execute());
+        let mut future = std::pin::pin!(operation.execute());
         let mut context = Context::from_waker(Waker::noop());
         assert!(future.as_mut().poll(&mut context).is_pending());
         let outcome = match future.as_mut().poll(&mut context) {
@@ -1126,13 +1126,14 @@ mod tests {
             calls: calls.clone(),
             ..WriteTestConfig::default()
         });
-        let mut future = Box::pin(operation.execute());
-        let mut context = Context::from_waker(Waker::noop());
-        let failure = match future.as_mut().poll(&mut context) {
-            Poll::Ready(Err(failure)) => failure,
-            _ => panic!("zero progress must fail"),
+        let failure = {
+            let mut future = std::pin::pin!(operation.execute());
+            let mut context = Context::from_waker(Waker::noop());
+            match future.as_mut().poll(&mut context) {
+                Poll::Ready(Err(failure)) => failure,
+                _ => panic!("zero progress must fail"),
+            }
         };
-        drop(future);
         let source = std::error::Error::source(failure.error()).expect("stream error source");
         assert_eq!(
             Some(std::io::ErrorKind::WriteZero),
@@ -1155,7 +1156,7 @@ mod tests {
             calls: calls.clone(),
             ..WriteTestConfig::default()
         });
-        let mut future = Box::pin(operation.execute());
+        let mut future = std::pin::pin!(operation.execute());
         let mut context = Context::from_waker(Waker::noop());
         let failure = match future.as_mut().poll(&mut context) {
             Poll::Ready(Err(failure)) => failure,
@@ -1178,7 +1179,7 @@ mod tests {
             calls: calls.clone(),
             ..WriteTestConfig::default()
         });
-        let mut future = Box::pin(operation.execute());
+        let mut future = std::pin::pin!(operation.execute());
         let mut context = Context::from_waker(Waker::noop());
         assert!(future.as_mut().poll(&mut context).is_pending());
         assert_eq!(64, calls.writes.load_seq_cst());

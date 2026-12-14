@@ -401,12 +401,12 @@ fn test_async_facade_stat_and_open_pending_and_error() {
             ..AsyncRecordingConfig::default()
         });
         match stage {
-            AsyncCopyStage::Stat => assert_pending(Box::pin(fs.stat(&path("/file"))).as_mut()),
+            AsyncCopyStage::Stat => assert_pending(std::pin::pin!(fs.stat(&path("/file")))),
             AsyncCopyStage::OpenReader => {
-                assert_pending(Box::pin(fs.open_reader(&path("/file"), ReadOptions::default())).as_mut())
+                assert_pending(std::pin::pin!(fs.open_reader(&path("/file"), ReadOptions::default())))
             }
             AsyncCopyStage::OpenWriter => {
-                assert_pending(Box::pin(fs.open_writer(&path("/file"), WriteOptions::default())).as_mut())
+                assert_pending(std::pin::pin!(fs.open_writer(&path("/file"), WriteOptions::default())))
             }
             _ => unreachable!(),
         }

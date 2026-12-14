@@ -54,12 +54,8 @@ use crate::error::FsError;
 /// ```
 #[must_use = "inspect the asynchronous copy failure and its publication state"]
 pub struct AsyncCopyFailure {
-    /// Contextual filesystem error that caused the copy to fail.
-    error: FsError,
-    /// Confirmed destination publication state at failure time.
-    state: CopyFailureState,
-    /// Transfer progress confirmed before the failure.
-    partial_stats: CopyStats,
+    /// Boxed error, confirmed publication state, and transfer statistics.
+    parts: Box<(FsError, CopyFailureState, CopyStats)>,
 }
 
 impl AsyncCopyFailure {
@@ -76,9 +72,7 @@ impl AsyncCopyFailure {
     /// The failure assembled from the supplied error and confirmed facts.
     pub(crate) fn new(error: FsError, state: CopyFailureState, partial_stats: CopyStats) -> Self {
         Self {
-            error,
-            state,
-            partial_stats,
+            parts: Box::new((error, state, partial_stats)),
         }
     }
 
@@ -89,7 +83,7 @@ impl AsyncCopyFailure {
     #[inline]
     #[must_use = "inspect the filesystem error instead of discarding it"]
     pub const fn error(&self) -> &FsError {
-        &self.error
+        &self.parts.0
     }
 
     /// Returns the confirmed publication state.
@@ -98,7 +92,7 @@ impl AsyncCopyFailure {
     /// The destination publication state confirmed when the copy failed.
     #[inline]
     pub const fn state(&self) -> CopyFailureState {
-        self.state
+        self.parts.1
     }
 
     /// Returns the statistics snapshot retained at failure.
@@ -111,7 +105,7 @@ impl AsyncCopyFailure {
     /// The transfer progress confirmed before the failure.
     #[inline]
     pub const fn partial_stats(&self) -> &CopyStats {
-        &self.partial_stats
+        &self.parts.2
     }
 
     /// Splits the failure into owned error, state, and progress facts.
@@ -121,7 +115,7 @@ impl AsyncCopyFailure {
     #[must_use = "inspect the returned error, publication state, and progress"]
     #[inline]
     pub fn into_parts(self) -> (FsError, CopyFailureState, CopyStats) {
-        (self.error, self.state, self.partial_stats)
+        *self.parts
     }
 }
 
@@ -142,9 +136,9 @@ impl Debug for AsyncCopyFailure {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter
             .debug_struct("AsyncCopyFailure")
-            .field("error", &self.error)
-            .field("state", &self.state)
-            .field("partial_stats", &self.partial_stats)
+            .field("error", self.error())
+            .field("state", &self.state())
+            .field("partial_stats", self.partial_stats())
             .finish()
     }
 }

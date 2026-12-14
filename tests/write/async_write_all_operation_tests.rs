@@ -319,7 +319,7 @@ fn test_cancellation_preserves_confirmed_progress_and_recovery_ownership() {
             )
             .unwrap();
         {
-            let mut execution = Box::pin(operation.execute());
+            let mut execution = std::pin::pin!(operation.execute());
             assert_pending(execution.as_mut());
         }
         let state = AsyncWriteAllOperationState::Failed(WriteFailureState::Indeterminate);
@@ -385,7 +385,7 @@ fn test_partial_write_failure_and_cancellation_count_only_acknowledged_bytes() {
             )
             .unwrap();
         if pending {
-            let mut execution = Box::pin(operation.execute());
+            let mut execution = std::pin::pin!(operation.execute());
             assert_pending(execution.as_mut());
         } else {
             let failure = ready(operation.execute()).unwrap_err();

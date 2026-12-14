@@ -22,8 +22,8 @@ use std::thread::Thread;
 use std::time::Duration;
 use std::time::Instant;
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FsEffectFact;
 use qubit_fs::FsEffectReservation;
 use qubit_fs::FsEffectSlotPool;
@@ -666,7 +666,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
     }
     let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
     let mut context = Context::from_waker(&waker);
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     loop {
         match future.as_mut().poll(&mut context) {
             Poll::Ready(output) => return output,

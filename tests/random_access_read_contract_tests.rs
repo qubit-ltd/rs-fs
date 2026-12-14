@@ -12,8 +12,8 @@ mod common;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::RwLock;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FileSystem;
 use qubit_fs::FsResult;
 use qubit_fs::Path;

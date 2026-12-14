@@ -11,7 +11,6 @@ use std::future::Future;
 use std::io::Error as IoError;
 use std::io::Result as IoResult;
 use std::sync::Arc;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 #[cfg(feature = "async")]
 use std::task::Context;
 #[cfg(feature = "async")]
@@ -19,6 +18,7 @@ use std::task::Poll;
 #[cfg(feature = "async")]
 use std::task::Waker;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FileSystem;
 use qubit_fs::FsError;
 use qubit_fs::FsResult;

@@ -35,7 +35,8 @@ pub fn copy_report(filesystem: &FileSystem, source: &Path, target: &Path) -> Res
     match filesystem.copy(source, target, CopyOptions::default()) {
         Ok(outcome) => Ok(outcome),
         Err(mut failure) => {
-            // Abort handles the retained session; it does not promise target rollback.
+            // Abort handles the retained session; it does not promise target
+            // rollback.
             let cleanup = match failure.recovery_mut() {
                 Some(WriterRecovery::Opened(writer)) => Some(writer.abort()),
                 Some(WriterRecovery::Rejected(writer)) => Some(writer.abort()),
@@ -46,7 +47,8 @@ pub fn copy_report(filesystem: &FileSystem, source: &Path, target: &Path) -> Res
                 Some(Err(error)) => (None, Some(error)),
                 None => (None, None),
             };
-            // Preserve the publication facts and writer even when cleanup fails.
+            // Preserve the publication facts and writer even when cleanup
+            // fails.
             Err(CopyRecovery {
                 failure,
                 cleanup_error,

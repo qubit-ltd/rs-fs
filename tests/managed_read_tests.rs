@@ -310,7 +310,7 @@ fn test_dropping_pending_async_read_allows_complete_retry_at_same_offset() {
         FileSystemId::new("managed-read-test").unwrap(),
         Path::parse("/async-object").unwrap(),
     );
-    let mut port = Box::pin(AsyncManagedReadPort::new(
+    let mut port = std::pin::pin!(AsyncManagedReadPort::new(
         info,
         data.len() as u64,
         8,
@@ -339,7 +339,7 @@ fn test_zero_segment_is_a_typed_error_for_non_empty_async_reads() {
         FileSystemId::new("managed-read-test").unwrap(),
         Path::parse("/async-object").unwrap(),
     );
-    let mut port = Box::pin(AsyncManagedReadPort::new(
+    let mut port = std::pin::pin!(AsyncManagedReadPort::new(
         info,
         data.len() as u64,
         0,
@@ -347,7 +347,7 @@ fn test_zero_segment_is_a_typed_error_for_non_empty_async_reads() {
         Box::pin(PendingOnce(data, false)),
     ));
     let mut output = [0; 1];
-    let mut future = Box::pin(port.as_mut().read_at_async(0, &mut output));
+    let mut future = std::pin::pin!(port.as_mut().read_at_async(0, &mut output));
     let mut context = Context::from_waker(Waker::noop());
     let Poll::Ready(Err(error)) = future.as_mut().poll(&mut context) else {
         panic!("zero segment must fail before provider polling")

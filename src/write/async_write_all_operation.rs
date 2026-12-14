@@ -238,7 +238,7 @@ impl AsyncWriteAllOperation {
 ///
 /// - `bytes`: Successfully published payload whose allocation can be released.
 fn release_payload(bytes: &mut Vec<u8>) {
-    *bytes = Vec::new();
+    drop(std::mem::take(bytes));
 }
 /// Runs provider stages while keeping the session in the recovery slot.
 ///

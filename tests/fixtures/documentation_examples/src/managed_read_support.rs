@@ -8,10 +8,10 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::task::Context;
 use std::task::Poll;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_fs::FsExecutionBinding;
 use qubit_fs::FsOperationFailure;
 use qubit_fs::FsOwnedReadRequest;

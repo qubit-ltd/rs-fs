@@ -13,7 +13,6 @@ use std::future::Future;
 #[cfg(feature = "async")]
 use std::pin::Pin;
 use std::sync::Arc;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 #[cfg(feature = "async")]
 use std::task::Context;
 #[cfg(feature = "async")]
@@ -21,6 +20,7 @@ use std::task::Poll;
 #[cfg(feature = "async")]
 use std::task::Waker;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 #[cfg(feature = "async")]
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FileSystem;

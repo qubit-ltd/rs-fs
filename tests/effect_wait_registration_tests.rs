@@ -170,7 +170,7 @@ fn test_effect_wait_registration_final_snapshot_does_not_retain_waker() {
     let wake = Arc::new(CountingWake(counter));
     let weak = Arc::downgrade(&wake);
     let waker = Waker::from(Arc::clone(&wake));
-    let mut future = Box::pin(observer.wait_final_async());
+    let mut future = std::pin::pin!(observer.wait_final_async());
     {
         let mut context = Context::from_waker(&waker);
         assert!(matches!(future.as_mut().poll(&mut context), Poll::Ready(Ok(_))));

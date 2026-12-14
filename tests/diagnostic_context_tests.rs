@@ -12,11 +12,11 @@
 mod common;
 
 use std::sync::Arc;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use common::internal::async_recording_spi::AsyncRecordingConfig;
 use common::internal::async_recording_spi::async_recording_file_system;
 use common::poll_support::ready;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FileSystem;
 use qubit_fs::FsError;
 use qubit_fs::FsResult;
@@ -159,11 +159,7 @@ fn test_assess_copy_preflight_preserves_request_context() {
     assert_eq!(Some("async-recording"), sync_error.provider());
     assert_eq!(Some(&same), sync_error.path());
     assert_eq!(Some(&same), sync_error.target());
-    assert_eq!(
-        0,
-        sync_calls.load_seq_cst(),
-        "local rejection must not call provider"
-    );
+    assert_eq!(0, sync_calls.load_seq_cst(), "local rejection must not call provider");
     assert!(probe.calls().is_empty(), "local copy rejection must not call provider");
 
     let (filesystem, probe) = async_recording_file_system(AsyncRecordingConfig {

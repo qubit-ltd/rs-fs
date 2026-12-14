@@ -8,8 +8,8 @@
 //! Public copy facade checks for provider-reported statistics.
 
 use std::sync::Arc;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FileSystem;
 use qubit_fs::FsError;
 use qubit_fs::FsResult;
@@ -532,7 +532,7 @@ mod asynchronous {
     fn ready<F: Future>(future: F) -> F::Output {
         let waker = Waker::noop();
         let mut context = Context::from_waker(waker);
-        let mut future = Box::pin(future);
+        let mut future = std::pin::pin!(future);
         match future.as_mut().poll(&mut context) {
             Poll::Ready(output) => output,
             Poll::Pending => panic!("test copy future should complete immediately"),

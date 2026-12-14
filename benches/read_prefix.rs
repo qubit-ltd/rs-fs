@@ -9,14 +9,14 @@
 
 use std::hint::black_box;
 use std::sync::Arc;
-use qubit_atomic::atomic::primitive::AtomicU64;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use criterion::BenchmarkId;
 use criterion::Criterion;
 use criterion::Throughput;
 use criterion::criterion_group;
 use criterion::criterion_main;
+use qubit_atomic::atomic::primitive::AtomicU64;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FileSystem;
 use qubit_fs::FsResult;
 use qubit_fs::Path;
@@ -96,8 +96,7 @@ impl FileSystemSpi for BenchmarkSpi {
     fn open_reader(&self, request: OpenReaderRequest<'_>) -> FsResult<OpenedReader> {
         let options = request.options().options();
         let length = options.length();
-        self.requested_length
-            .store_relaxed(length.unwrap_or(u64::MAX));
+        self.requested_length.store_relaxed(length.unwrap_or(u64::MAX));
         let offset = usize::try_from(options.offset().unwrap_or(0))
             .unwrap_or(usize::MAX)
             .min(self.payload.len());
@@ -158,10 +157,7 @@ fn read_prefix(c: &mut Criterion) {
                 assert_eq!(outcome.bytes().len(), maximum);
                 let bytes = outcome.into_bytes();
                 assert_eq!(consumed.relaxed().swap(0), maximum);
-                assert_eq!(
-                    requested.load_relaxed(),
-                    if ranged { maximum as u64 } else { u64::MAX }
-                );
+                assert_eq!(requested.load_relaxed(), if ranged { maximum as u64 } else { u64::MAX });
                 eprintln!(
                     "{name}: payload={size}, prefix={maximum}, result_capacity={}, consumed={}, request_length={:?}",
                     bytes.capacity(),

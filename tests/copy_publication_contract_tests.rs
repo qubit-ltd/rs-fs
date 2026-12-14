@@ -529,7 +529,7 @@ mod asynchronous {
 
     /// Polls a ready test future until it completes.
     fn ready<F: Future>(future: F) -> F::Output {
-        let mut future = Box::pin(future);
+        let mut future = std::pin::pin!(future);
         let mut context = Context::from_waker(Waker::noop());
         loop {
             if let Poll::Ready(output) = future.as_mut().poll(&mut context) {

@@ -96,7 +96,8 @@ fn test_managed_reader_keeps_one_opened_object_and_counts_repeated_ranges_once()
         }),
     );
 
-    // The port performs no path lookup: every segment reaches its opened session.
+    // The port performs no path lookup: every segment reaches its opened
+    // session.
     let mut first = [0; 3];
     let mut second = [0; 3];
     assert_eq!(3, port.read_at(0, &mut first).unwrap());
@@ -148,7 +149,7 @@ fn test_managed_async_reader_runs_without_an_executor_dependency() {
         FileSystemId::new("neutral-fake").unwrap(),
         Path::parse("/async-item").unwrap(),
     );
-    let mut port = Box::pin(AsyncManagedReadPort::new(
+    let mut port = std::pin::pin!(AsyncManagedReadPort::new(
         info,
         4,
         2,

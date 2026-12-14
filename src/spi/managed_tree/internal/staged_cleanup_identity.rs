@@ -98,6 +98,8 @@ mod tests {
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationManager;
     use qubit_operation::OperationOutcome;
@@ -106,7 +108,6 @@ mod tests {
     use qubit_operation::ShutdownMode;
 
     use super::StagedCleanupIdentity;
-    use qubit_atomic::atomic::primitive::{AtomicBool, AtomicUsize};
 
     #[derive(Default)]
     struct Counter(AtomicUsize);
@@ -132,7 +133,7 @@ mod tests {
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            let mut future = Box::pin(self.gate.wait());
+            let mut future = std::pin::pin!(self.gate.wait());
             let mut context = Context::from_waker(Waker::noop());
             let ready = matches!(future.as_mut().poll(&mut context), Poll::Ready(_));
             self.observed_ready.store_seq_cst(ready);
@@ -153,7 +154,7 @@ mod tests {
 
     impl Drop for ReentrantDrop {
         fn drop(&mut self) {
-            let mut future = Box::pin(self.gate.wait());
+            let mut future = std::pin::pin!(self.gate.wait());
             let mut context = Context::from_waker(Waker::noop());
             let observed = matches!(future.as_mut().poll(&mut context), Poll::Pending | Poll::Ready(_));
             self.observed_drop.store_seq_cst(observed);
@@ -192,7 +193,7 @@ mod tests {
         let counter = Arc::new(Counter::default());
         let waker = Waker::from(Arc::clone(&counter));
         let mut context = Context::from_waker(&waker);
-        let mut future = Box::pin(gate.wait());
+        let mut future = std::pin::pin!(gate.wait());
         assert!(matches!(future.as_mut().poll(&mut context), Poll::Pending));
         gate.set(id);
         assert_eq!(counter.0.load_seq_cst(), 1);
@@ -206,7 +207,7 @@ mod tests {
         let id = resource_id();
         let first = Arc::new(Counter::default());
         let second = Arc::new(Counter::default());
-        let mut future = Box::pin(gate.wait());
+        let mut future = std::pin::pin!(gate.wait());
         let first_waker = Waker::from(Arc::clone(&first));
         let second_waker = Waker::from(Arc::clone(&second));
         assert!(matches!(
@@ -231,7 +232,7 @@ mod tests {
         });
         let waker = Waker::from(Arc::clone(&callback));
         let id = resource_id();
-        let mut future = Box::pin(gate.wait());
+        let mut future = std::pin::pin!(gate.wait());
         assert!(matches!(
             future.as_mut().poll(&mut Context::from_waker(&waker)),
             Poll::Pending
@@ -250,7 +251,7 @@ mod tests {
             observed_drop: Arc::clone(&observed_drop),
             observed_wake: Arc::clone(&observed_wake),
         }));
-        let mut future = Box::pin(gate.wait());
+        let mut future = std::pin::pin!(gate.wait());
         assert!(matches!(
             future.as_mut().poll(&mut Context::from_waker(&old_waker)),
             Poll::Pending

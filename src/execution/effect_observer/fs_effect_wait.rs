@@ -135,10 +135,11 @@ mod tests {
     use std::future::Future;
     use std::sync::Arc;
     use std::sync::Weak;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use crate::execution::FsEffectObservationError;
     use crate::execution::FsEffectSlotPool;

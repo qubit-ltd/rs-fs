@@ -9,8 +9,8 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FsError;
 use qubit_fs::FsResult;
 use qubit_fs::directory::ListOptions;

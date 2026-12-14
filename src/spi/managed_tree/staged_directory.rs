@@ -458,10 +458,11 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::PoisonError;
     use std::sync::TryLockError;
-    use qubit_atomic::atomic::primitive::AtomicBool;
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
+
+    use qubit_atomic::atomic::primitive::AtomicBool;
 
     use super::StagedDirectory;
     use super::lock;

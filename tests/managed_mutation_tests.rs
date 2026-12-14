@@ -9,6 +9,7 @@
 use std::sync::Arc;
 #[cfg(feature = "async")]
 use std::sync::Mutex;
+
 #[cfg(feature = "async")]
 use qubit_atomic::atomic::primitive::AtomicUsize;
 #[cfg(feature = "async")]
@@ -390,7 +391,7 @@ fn test_append_cancellation_keeps_acknowledged_bytes_and_writer_owner() {
         )
         .unwrap();
     {
-        let mut execution = Box::pin(operation.execute());
+        let mut execution = std::pin::pin!(operation.execute());
         assert_pending(execution.as_mut());
     }
     assert_eq!(b"suffix", probe.written_bytes().as_slice());
@@ -458,7 +459,7 @@ fn test_pending_writer_acceptance_is_not_replayed_after_cancellation() {
         )
         .unwrap();
     {
-        let mut execution = Box::pin(operation.execute());
+        let mut execution = std::pin::pin!(operation.execute());
         assert_pending(execution.as_mut());
     }
     assert_eq!(b"bu", probe.written_bytes().as_slice());

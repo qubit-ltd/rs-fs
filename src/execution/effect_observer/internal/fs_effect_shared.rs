@@ -176,9 +176,10 @@ fn remove_waiter(waiters: &mut Vec<FsEffectWaiter>, id: &Arc<()>) -> Option<FsEf
 mod tests {
     use std::sync::Arc;
     use std::sync::Weak;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::FsEffectShared;
     use crate::error::FsEffectState;

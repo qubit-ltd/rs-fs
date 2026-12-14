@@ -1093,7 +1093,7 @@ fn async_atomic_route_filesystem_with_metadata(
 /// Polls an immediately-ready future with a bounded number of test polls.
 #[cfg(feature = "async")]
 fn ready<F: Future>(future: F) -> F::Output {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     let waker = std::task::Waker::noop();
     let mut context = Context::from_waker(waker);
     for _ in 0..10_000 {

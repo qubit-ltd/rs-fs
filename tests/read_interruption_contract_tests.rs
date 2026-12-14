@@ -12,8 +12,8 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 use std::sync::Arc;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FileSystem;
 use qubit_fs::FsError;
 use qubit_fs::FsResult;
