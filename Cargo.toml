@@ -2,7 +2,7 @@
 name = "qubit-fs"
 version = "0.4.0"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-fs"
@@ -43,6 +43,7 @@ qubit-budget = "^0.10"
 qubit-redact = { version = "^0.11", features = ["uri"] }
 qubit-operation = "^0.3"
 qubit-io = "^0.19"
+qubit-atomic = { version = "0.19.0", path = "../rs-atomic" }
 
 [dev-dependencies]
 criterion = "^0.8"

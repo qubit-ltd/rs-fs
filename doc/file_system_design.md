@@ -3,7 +3,7 @@
 [中文设计](file_system_design.zh_CN.md) · [User guide](user_guide.md)
 
 This document describes the 0.4 design. It separates application policy,
-provider capabilities, publication facts, and resource ownership. Rust 1.94,
+provider capabilities, publication facts, and resource ownership. Rust 1.100.1,
 edition 2024, an empty default feature set, and opt-in `async` remain the baseline.
 
 ## Layers and ownership
