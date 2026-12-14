@@ -6,8 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::RmwOrder;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 /// RAII lease that returns one reserved effect slot when its last owner drops.
 pub(in crate::execution::effect_observer) struct EffectSlotLease {
@@ -17,6 +18,6 @@ pub(in crate::execution::effect_observer) struct EffectSlotLease {
 impl Drop for EffectSlotLease {
     /// Releases this lease from the shared reservation count.
     fn drop(&mut self) {
-        self.used.fetch_sub(1, Ordering::AcqRel);
+        self.used.rmw(RmwOrder::AcqRel).fetch_sub(1);
     }
 }
