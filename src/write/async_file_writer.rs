@@ -18,6 +18,8 @@ use std::task::Context;
 use std::task::Poll;
 
 use qubit_io::AsyncOutput;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
 
 use crate::error::FsEffectState;
 use crate::error::FsError;
@@ -503,16 +505,19 @@ impl AsyncOutput for AsyncFileWriter {
         input: &[u8],
         index: usize,
         count: usize,
-    ) -> Poll<IoResult<usize>> {
+    ) -> Poll<Result<usize, TransferError>> {
         let this = self.get_mut();
         if count == 0 {
             return Poll::Ready(Ok(0));
         }
         if this.state != WriterState::Open {
-            return Poll::Ready(Err(this.closed_io_error()));
+            return Poll::Ready(Err(TransferError::from_io(
+                this.closed_io_error(),
+                TransferProgress::Exact(0),
+            )));
         }
         if let Err(error) = this.check_write_limit(count) {
-            return Poll::Ready(Err(error));
+            return Poll::Ready(Err(TransferError::from_io(error, TransferProgress::Exact(0))));
         }
         // SAFETY: The caller guarantees the same range contract required by
         // the wrapped asynchronous output session.
@@ -520,19 +525,22 @@ impl AsyncOutput for AsyncFileWriter {
             Poll::Ready(Ok(written)) => {
                 if written > count {
                     this.state = WriterState::Indeterminate;
-                    return Poll::Ready(Err(FsError::new(
-                        FsErrorKind::ProviderContractViolation,
-                        FsOperation::Write,
-                        "provider reported accepting more bytes than requested",
-                    )
-                    .with_effect_state(FsEffectState::Indeterminate)
-                    .with_path(this.info.path().clone())
-                    .with_provider(&this.provider)
-                    .into_io_error()));
+                    return Poll::Ready(Err(TransferError::from_io(
+                        FsError::new(
+                            FsErrorKind::ProviderContractViolation,
+                            FsOperation::Write,
+                            "provider reported accepting more bytes than requested",
+                        )
+                        .with_effect_state(FsEffectState::Indeterminate)
+                        .with_path(this.info.path().clone())
+                        .with_provider(&this.provider)
+                        .into_io_error(),
+                        TransferProgress::Exact(0),
+                    )));
                 }
                 if let Err(error) = this.record_written_bytes(written) {
                     this.state = WriterState::Indeterminate;
-                    return Poll::Ready(Err(error));
+                    return Poll::Ready(Err(TransferError::from_io(error, TransferProgress::Exact(0))));
                 }
                 if count > 0 && written == 0 && this.written_bytes > 0 {
                     this.state = WriterState::Indeterminate;
@@ -558,10 +566,13 @@ impl AsyncOutput for AsyncFileWriter {
     /// # Errors
     /// Returns an I/O error from the provider or an invalid-state error when
     /// the writer is not open.
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<IoResult<()>> {
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), TransferError>> {
         let this = self.get_mut();
         if this.state != WriterState::Open {
-            return Poll::Ready(Err(this.closed_io_error()));
+            return Poll::Ready(Err(TransferError::from_io(
+                this.closed_io_error(),
+                TransferProgress::Exact(0),
+            )));
         }
         match this.session.as_mut().poll_flush(cx) {
             Poll::Ready(Ok(())) => Poll::Ready(Ok(())),
@@ -613,6 +624,7 @@ mod tests {
     use std::task::Waker;
 
     use qubit_io::AsyncOutput;
+    use qubit_io::TransferError;
 
     use super::AsyncFileWriter;
     use crate::error::FsResult;
@@ -645,11 +657,11 @@ mod tests {
             _: &[u8],
             _: usize,
             count: usize,
-        ) -> Poll<std::io::Result<usize>> {
+        ) -> Poll<Result<usize, TransferError>> {
             Poll::Ready(Ok(count))
         }
 
-        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), TransferError>> {
             Poll::Ready(Ok(()))
         }
     }

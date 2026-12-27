@@ -110,7 +110,7 @@ pub(in crate::copy) async fn transfer_stream(
                 filesystem,
                 source,
                 target,
-                FsError::from_stream_io(error, FsOperation::Read, source),
+                FsError::from_transfer(error, FsOperation::Read),
                 writer,
             )
         })?;
@@ -147,7 +147,7 @@ pub(in crate::copy) async fn transfer_stream(
                         filesystem,
                         source,
                         target,
-                        FsError::from_stream_io(error, FsOperation::Write, target),
+                        FsError::from_transfer(error, FsOperation::Write).with_path(target.clone()),
                         writer,
                     ));
                 }
@@ -255,7 +255,7 @@ pub(in crate::copy) async fn finish_stream_copy(
             filesystem,
             source,
             target,
-            FsError::from_stream_io(error, FsOperation::Write, target),
+            FsError::from_transfer(error, FsOperation::Write).with_path(target.clone()),
             writer,
         )
     })?;

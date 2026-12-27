@@ -17,7 +17,7 @@ use crate::read::AsyncFileReader;
 /// # Examples
 ///
 /// ```rust
-/// use std::io::Result as IoResult;
+/// use qubit_io::TransferResult as IoResult;
 /// use std::pin::Pin;
 /// use std::task::Context;
 /// use std::task::Poll;

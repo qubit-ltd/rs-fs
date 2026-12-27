@@ -10,7 +10,6 @@
 use std::fmt::Debug;
 use std::fmt::Formatter;
 use std::fmt::Result as FmtResult;
-use std::io::Result as IoResult;
 use std::pin::Pin;
 use std::task::Context;
 use std::task::Poll;
@@ -18,6 +17,7 @@ use std::task::Poll;
 use qubit_io::AsyncByteInput;
 use qubit_io::AsyncInput;
 use qubit_io::BoxAsyncInput;
+use qubit_io::TransferError;
 
 use crate::metadata::OpenedFileInfo;
 
@@ -132,7 +132,7 @@ impl AsyncInput for AsyncFileReader {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<IoResult<usize>> {
+    ) -> Poll<Result<usize, TransferError>> {
         let this = self.get_mut();
         // SAFETY: The caller guarantees the same range contract required by
         // the wrapped asynchronous input.

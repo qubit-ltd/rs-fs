@@ -41,6 +41,8 @@ use qubit_fs::spi::StatResponse;
 #[cfg(feature = "async")]
 use qubit_io::AsyncInput;
 use qubit_io::Input;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
 
 /// Observations shared by both execution modes.
 #[derive(Default)]
@@ -186,9 +188,12 @@ impl Input for RecordingReader {
     type Item = u8;
 
     /// Copies bytes within the caller-validated output range.
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> std::io::Result<usize> {
+    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> Result<usize, TransferError> {
         if self.fail {
-            return Err(injected_failure().into_io_error());
+            return Err(TransferError::from_io(
+                injected_failure().into_io_error(),
+                TransferProgress::Exact(0),
+            ));
         }
         Ok(self.transfer(&mut output[index..index + count]))
     }
@@ -205,9 +210,12 @@ impl AsyncInput for RecordingReader {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> std::task::Poll<std::io::Result<usize>> {
+    ) -> std::task::Poll<Result<usize, TransferError>> {
         if self.fail {
-            return std::task::Poll::Ready(Err(injected_failure().into_io_error()));
+            return std::task::Poll::Ready(Err(TransferError::from_io(
+                injected_failure().into_io_error(),
+                TransferProgress::Exact(0),
+            )));
         }
         std::task::Poll::Ready(Ok(self.transfer(&mut output[index..index + count])))
     }

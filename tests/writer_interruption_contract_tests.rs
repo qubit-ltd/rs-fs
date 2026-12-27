@@ -52,6 +52,9 @@ use qubit_fs::write::WriteOptions;
 use qubit_fs::write::WriterRecovery;
 use qubit_fs::write::WriterState;
 use qubit_io::Output;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult;
 
 const ID: &str = "writer-interruption";
 
@@ -130,10 +133,13 @@ impl FileSystemSpi for Provider {
 
 impl Output for Writer {
     type Item = u8;
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
         if self.0.seq_cst().fetch_add(1) == 0 {
             if self.4 {
-                return Err(io::Error::from(io::ErrorKind::Interrupted));
+                return Err(TransferError::from_io(
+                    io::Error::from(io::ErrorKind::Interrupted),
+                    TransferProgress::Exact(0),
+                ));
             }
             let mut inner = FsError::new(self.2, FsOperation::Write, "conflicting interruption");
             if !self.5 {
@@ -142,13 +148,16 @@ impl Output for Writer {
             let inner = inner
                 .with_path(Path::parse("/target").unwrap())
                 .with_provider("scripted provider");
-            Err(io::Error::new(io::ErrorKind::Interrupted, inner))
+            Err(TransferError::from_io(
+                io::Error::new(io::ErrorKind::Interrupted, inner),
+                TransferProgress::Exact(0),
+            ))
         } else {
             let _ = &input[index..index + count];
             Ok(count)
         }
     }
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> TransferResult<()> {
         Ok(())
     }
 }
@@ -216,10 +225,18 @@ fn test_write_fully_does_not_retry_conflicting_interruption() {
             .expect_err("conflicting error must propagate");
         assert_eq!(1, calls.load_seq_cst(), "inner kind {kind:?}");
         assert_eq!(io::ErrorKind::Other, error.kind());
-        let typed = error
-            .get_ref()
-            .and_then(|e| e.downcast_ref::<FsError>())
-            .expect("typed cause retained");
+        let mut cause: Option<&(dyn std::error::Error + 'static)> = error.raw_io_error().map(|e| e as _);
+        let typed = loop {
+            let current = cause.expect("typed cause retained");
+            if let Some(typed) = current.downcast_ref::<FsError>() {
+                break typed;
+            }
+            cause = current
+                .downcast_ref::<io::Error>()
+                .and_then(io::Error::get_ref)
+                .map(|e| e as &(dyn std::error::Error + 'static))
+                .or_else(|| current.source());
+        };
         assert_eq!(kind, typed.kind());
         assert_eq!(Some("scripted provider"), typed.provider());
         assert_eq!(Some(&Path::parse("/target").unwrap()), typed.path());

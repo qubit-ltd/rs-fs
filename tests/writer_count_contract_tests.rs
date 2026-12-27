@@ -8,7 +8,6 @@
 //! Verifies that a provider cannot over-report accepted writer bytes.
 
 use std::io;
-use std::io::Result as IoResult;
 use std::sync::Arc;
 
 use qubit_atomic::atomic::primitive::AtomicUsize;
@@ -52,6 +51,7 @@ use qubit_fs::write::WriteOptions;
 use qubit_fs::write::WriterRecovery;
 use qubit_fs::write::WriterState;
 use qubit_io::Output;
+use qubit_io::TransferResult as IoResult;
 
 const PROVIDER: &str = "overcount-test";
 
@@ -146,9 +146,10 @@ impl FileWriterSpi for SyncWriter {
     }
 }
 
-fn assert_contract_error(error: &io::Error, path: &Path) {
+fn assert_contract_error(error: &qubit_io::TransferError, path: &Path) {
     let typed = error
-        .get_ref()
+        .raw_io_error()
+        .and_then(io::Error::get_ref)
         .and_then(|source| source.downcast_ref::<FsError>())
         .expect("IO error should retain typed FsError");
     assert_eq!(FsErrorKind::ProviderContractViolation, typed.kind());
@@ -361,9 +362,10 @@ mod asynchronous {
             Poll::Pending => panic!("fixture future unexpectedly pending"),
         }
     }
-    fn checked(error: &io::Error, path: &Path) {
+    fn checked(error: &qubit_io::TransferError, path: &Path) {
         let typed = error
-            .get_ref()
+            .raw_io_error()
+            .and_then(io::Error::get_ref)
             .and_then(|source| source.downcast_ref::<FsError>())
             .unwrap();
         assert_eq!(FsErrorKind::ProviderContractViolation, typed.kind());

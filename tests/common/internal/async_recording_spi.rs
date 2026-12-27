@@ -8,7 +8,6 @@
 //! Controllable asynchronous SPI used only by facade-level behavior tests.
 
 use std::io::Error as IoError;
-use std::io::Result as IoResult;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -85,6 +84,9 @@ use qubit_fs::write::WriteFailureState;
 use qubit_fs::write::WriteOptions;
 use qubit_io::AsyncInput;
 use qubit_io::AsyncOutput;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult as IoResult;
 
 /// A fallback await point that can remain pending or return a deterministic
 /// failure.
@@ -723,7 +725,10 @@ impl AsyncInput for RecordingInput {
             return Poll::Pending;
         }
         if this.config.failing_stage == Some(AsyncCopyStage::ReaderRead) {
-            return Poll::Ready(Err(IoError::other("injected read failure")));
+            return Poll::Ready(Err(TransferError::from_io(
+                IoError::other("injected read failure"),
+                TransferProgress::Exact(0),
+            )));
         }
         let default_bytes = b"bytes";
         let bytes = this.config.reader_bytes.as_deref().unwrap_or(default_bytes);
@@ -771,7 +776,10 @@ impl AsyncOutput for RecordingWriter {
                 return Poll::Pending;
             }
             if failing {
-                return Poll::Ready(Err(IoError::other("injected write failure")));
+                return Poll::Ready(Err(TransferError::from_io(
+                    IoError::other("injected write failure"),
+                    TransferProgress::Exact(0),
+                )));
             }
         }
         let mut accepted = count.min(config.writer_chunk.unwrap_or(count));
@@ -799,7 +807,10 @@ impl AsyncOutput for RecordingWriter {
         if config.pending_stage == Some(AsyncCopyStage::WriterFlush) {
             Poll::Pending
         } else if config.failing_stage == Some(AsyncCopyStage::WriterFlush) {
-            Poll::Ready(Err(IoError::other("injected flush failure")))
+            Poll::Ready(Err(TransferError::flush(
+                IoError::other("injected flush failure"),
+                TransferProgress::Exact(0),
+            )))
         } else {
             Poll::Ready(Ok(()))
         }

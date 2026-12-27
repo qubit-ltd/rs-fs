@@ -80,7 +80,8 @@ fn test_open_writer_rejects_cumulative_bytes_over_finite_write_limit() {
     Output::write_fully(&mut writer, b"two").expect("the first write should fit the limit");
     let error = Output::write_fully(&mut writer, b"xx").expect_err("the cumulative write should exceed the limit");
     let source = error
-        .get_ref()
+        .raw_io_error()
+        .and_then(std::io::Error::get_ref)
         .and_then(|source| source.downcast_ref::<FsError>())
         .expect("limit rejection should retain its typed filesystem error");
     assert_eq!(FsErrorKind::ResourceLimitExceeded, source.kind());

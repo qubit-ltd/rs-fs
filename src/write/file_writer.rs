@@ -15,6 +15,8 @@ use std::io::ErrorKind as IoErrorKind;
 use std::io::Result as IoResult;
 
 use qubit_io::Output;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
 
 use crate::error::FsEffectState;
 use crate::error::FsError;
@@ -481,30 +483,37 @@ impl Output for FileWriter {
     ///
     /// # Safety
     /// `index` and `count` must identify a valid range within `input`.
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> IoResult<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> Result<usize, TransferError> {
         if self.state != WriterState::Open {
-            return Err(self.closed_io_error());
+            return Err(TransferError::from_io(
+                self.closed_io_error(),
+                TransferProgress::Exact(0),
+            ));
         }
-        self.check_write_limit(count)?;
+        self.check_write_limit(count)
+            .map_err(|error| TransferError::from_io(error, TransferProgress::Exact(0)))?;
         // SAFETY: The caller guarantees the same range contract required by
         // the wrapped output session.
         match unsafe { self.session.write_unchecked(input, index, count) } {
             Ok(value) => {
                 if value > count {
                     self.state = WriterState::Indeterminate;
-                    return Err(FsError::new(
-                        FsErrorKind::ProviderContractViolation,
-                        FsOperation::Write,
-                        "provider reported accepting more bytes than requested",
-                    )
-                    .with_effect_state(FsEffectState::Indeterminate)
-                    .with_path(self.info.path().clone())
-                    .with_provider(&self.provider)
-                    .into_io_error());
+                    return Err(TransferError::from_io(
+                        FsError::new(
+                            FsErrorKind::ProviderContractViolation,
+                            FsOperation::Write,
+                            "provider reported accepting more bytes than requested",
+                        )
+                        .with_effect_state(FsEffectState::Indeterminate)
+                        .with_path(self.info.path().clone())
+                        .with_provider(&self.provider)
+                        .into_io_error(),
+                        TransferProgress::Exact(0),
+                    ));
                 }
                 if let Err(error) = self.record_written_bytes(value) {
                     self.state = WriterState::Indeterminate;
-                    return Err(error);
+                    return Err(TransferError::from_io(error, TransferProgress::Exact(0)));
                 }
                 if count > 0 && value == 0 && self.written_bytes > 0 {
                     self.state = WriterState::Indeterminate;
@@ -513,7 +522,10 @@ impl Output for FileWriter {
             }
             Err(error) => {
                 if error.kind() == IoErrorKind::Interrupted {
-                    let typed_error = error.get_ref().and_then(|source| source.downcast_ref::<FsError>());
+                    let typed_error = error
+                        .raw_io_error()
+                        .and_then(IoError::get_ref)
+                        .and_then(|source| source.downcast_ref::<FsError>());
                     let has_unchanged_fact = typed_error.is_some_and(|typed_error| {
                         typed_error.kind() == FsErrorKind::Interrupted
                             && typed_error.effect_state() == Some(FsEffectState::Unchanged)
@@ -522,10 +534,8 @@ impl Output for FileWriter {
                         return Err(error);
                     }
                     self.state = WriterState::Indeterminate;
-                    let source = error
-                        .into_inner()
-                        .expect("typed Interrupted error must retain its source");
-                    Err(IoError::other(source))
+                    let progress = error.progress();
+                    Err(TransferError::from_io(IoError::other(error), progress))
                 } else {
                     self.state = WriterState::Indeterminate;
                     Err(error)
@@ -542,9 +552,12 @@ impl Output for FileWriter {
     /// # Errors
     /// Returns an I/O error from the provider or an invalid-state error when
     /// the writer is not open.
-    fn flush(&mut self) -> IoResult<()> {
+    fn flush(&mut self) -> Result<(), TransferError> {
         if self.state != WriterState::Open {
-            return Err(self.closed_io_error());
+            return Err(TransferError::from_io(
+                self.closed_io_error(),
+                TransferProgress::Exact(0),
+            ));
         }
         match self.session.flush() {
             Ok(()) => Ok(()),

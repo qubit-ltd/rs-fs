@@ -126,7 +126,12 @@ struct BenchmarkReader {
 impl Input for BenchmarkReader {
     type Item = u8;
     /// Copies at most the provider-selected window into the validated slice.
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> std::io::Result<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        output: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         let length = count.min(self.end - self.offset);
         output[index..index + length].copy_from_slice(&self.payload[self.offset..self.offset + length]);
         self.offset += length;

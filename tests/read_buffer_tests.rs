@@ -129,7 +129,7 @@ impl AsyncInput for ReadyReader {
         out: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<qubit_io::TransferResult<usize>> {
         Poll::Ready(Input::read(&mut self.0, &mut out[index..index + count]))
     }
 }

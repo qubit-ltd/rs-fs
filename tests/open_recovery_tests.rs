@@ -131,10 +131,10 @@ impl Drop for Session {
 }
 impl Output for Session {
     type Item = u8;
-    unsafe fn write_unchecked(&mut self, _: &[u8], _: usize, _: usize) -> std::io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, _: &[u8], _: usize, _: usize) -> qubit_io::TransferResult<usize> {
         panic!("isolated session must not write")
     }
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
         panic!("isolated session must not flush")
     }
 }
@@ -360,10 +360,10 @@ mod asynchronous {
             _: &[u8],
             _: usize,
             _: usize,
-        ) -> Poll<std::io::Result<usize>> {
+        ) -> Poll<qubit_io::TransferResult<usize>> {
             panic!("rejected session cannot write")
         }
-        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<qubit_io::TransferResult<()>> {
             panic!("rejected session cannot flush")
         }
     }

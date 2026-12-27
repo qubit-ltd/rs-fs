@@ -11,7 +11,6 @@
 
 mod common;
 
-use std::io::Result as IoResult;
 use std::pin::Pin;
 use std::task::Context;
 use std::task::Poll;
@@ -51,6 +50,7 @@ use qubit_fs::write::WriteOptions;
 use qubit_fs::write::WriterState;
 use qubit_io::AsyncInput;
 use qubit_io::AsyncOutput;
+use qubit_io::TransferResult as IoResult;
 
 use crate::common::internal::async_recording_spi::AsyncCopyStage;
 use crate::common::internal::async_recording_spi::AsyncRecordingConfig;
@@ -672,7 +672,8 @@ fn test_async_writer_rejects_cumulative_bytes_over_finite_write_limit() {
     let error =
         ready(writer.write_fully_async(b"d")).expect_err("the cumulative successor write should exceed the limit");
     let source = error
-        .get_ref()
+        .raw_io_error()
+        .and_then(std::io::Error::get_ref)
         .and_then(|source| source.downcast_ref::<FsError>())
         .expect("limit rejection should retain its typed filesystem error");
     assert_eq!(FsErrorKind::ResourceLimitExceeded, source.kind());

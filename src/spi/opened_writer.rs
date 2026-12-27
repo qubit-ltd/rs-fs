@@ -22,7 +22,7 @@ use crate::metadata::OpenedFileInfo;
 /// use qubit_fs::spi::OpenedWriter;
 /// use qubit_fs::write::WriteAbortOutcome;
 /// use qubit_io::Output;
-/// use std::io::Result as IoResult;
+/// use qubit_io::TransferResult as IoResult;
 ///
 /// struct Writer;
 /// impl Output for Writer {

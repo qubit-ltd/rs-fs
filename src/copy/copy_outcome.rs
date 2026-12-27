@@ -520,7 +520,25 @@ mod tests {
             Some("provider reported non-atomic success for an atomic-required copy"),
             skipped.contract_violation(&file_skip)
         );
-        assert_eq!(CopyFailureState::Unchanged, skipped.violation_failure_state(&file_skip));
+        assert_eq!(
+            CopyFailureState::PartiallyPublished,
+            skipped.violation_failure_state(&file_skip)
+        );
+
+        let unchanged_skip = CopyOutcome::new(
+            CopyStats {
+                skipped: 1,
+                ..CopyStats::default()
+            },
+            CopyMethod::Native,
+            AchievedAtomicity::NonAtomic,
+        )
+        .with_unchanged(true);
+        assert_eq!(None, unchanged_skip.contract_violation(&file_skip));
+        assert_eq!(
+            CopyFailureState::Unchanged,
+            unchanged_skip.violation_failure_state(&file_skip)
+        );
 
         let copied_empty_file = CopyOutcome::new(
             CopyStats {

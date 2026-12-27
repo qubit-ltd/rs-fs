@@ -169,9 +169,6 @@ mod tests {
                 false
             ),
         );
-        assert_eq!(
-            CopyFailureState::Indeterminate,
-            mapper(&CopyStats::default(), false)
-        );
+        assert_eq!(CopyFailureState::Indeterminate, mapper(&CopyStats::default(), false));
     }
 }

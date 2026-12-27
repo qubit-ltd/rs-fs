@@ -507,7 +507,6 @@ fn invalid_state_failure(
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::io::Result as IoResult;
     use std::pin::Pin;
     use std::sync::Arc;
     use std::task::Context;
@@ -519,6 +518,9 @@ mod tests {
     use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_io::AsyncInput;
     use qubit_io::AsyncOutput;
+    use qubit_io::TransferError;
+    use qubit_io::TransferProgress;
+    use qubit_io::TransferResult as IoResult;
 
     use super::AsyncCopyOperation;
     use super::CopyDeadline;
@@ -755,7 +757,10 @@ mod tests {
             }
             if this.write_error {
                 advance_clock();
-                return Poll::Ready(Err(std::io::Error::other("provider write failed")));
+                return Poll::Ready(Err(TransferError::from_io(
+                    std::io::Error::other("provider write failed"),
+                    TransferProgress::Exact(0),
+                )));
             }
             Poll::Ready(Ok(count.min(this.write_limit.max(1))))
         }

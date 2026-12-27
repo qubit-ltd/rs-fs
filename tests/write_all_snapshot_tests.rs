@@ -46,6 +46,9 @@ use qubit_fs::write::WriteOptions;
 use qubit_fs::write::WriterRecovery;
 use qubit_fs::write::WriterState;
 use qubit_io::Output;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult;
 
 type SharedBytes = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
 type SharedCount = std::sync::Arc<std::sync::Mutex<usize>>;
@@ -74,7 +77,7 @@ struct InterruptedWriter {
 impl Output for InterruptedWriter {
     type Item = u8;
 
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, _count: usize) -> std::io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, _count: usize) -> TransferResult<usize> {
         *self.calls.lock().expect("calls lock") += 1;
         match self.steps.next().expect("script step") {
             WriteStep::Accept(accepted) => {
@@ -84,18 +87,24 @@ impl Output for InterruptedWriter {
                     .extend_from_slice(&input[index..index + accepted]);
                 Ok(accepted)
             }
-            WriteStep::Interrupted => Err(std::io::Error::from(std::io::ErrorKind::Interrupted)),
-            WriteStep::TypedInterrupted(effect) => Err(FsError::with_source(
-                FsErrorKind::Interrupted,
-                FsOperation::Write,
-                "provider interrupted",
-                std::io::Error::other("provider source"),
-            )
-            .with_effect_state(effect)
-            .into_io_error()),
+            WriteStep::Interrupted => Err(TransferError::from_io(
+                std::io::Error::from(std::io::ErrorKind::Interrupted),
+                TransferProgress::Exact(0),
+            )),
+            WriteStep::TypedInterrupted(effect) => Err(TransferError::from_io(
+                FsError::with_source(
+                    FsErrorKind::Interrupted,
+                    FsOperation::Write,
+                    "provider interrupted",
+                    std::io::Error::other("provider source"),
+                )
+                .with_effect_state(effect)
+                .into_io_error(),
+                TransferProgress::Exact(0),
+            )),
         }
     }
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> TransferResult<()> {
         Ok(())
     }
 }
@@ -240,7 +249,7 @@ struct ZeroProgressAppendWriter {
 impl Output for ZeroProgressAppendWriter {
     type Item = u8;
 
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> std::io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
         let mut writes = self.writes.lock().expect("writes lock");
         *writes += 1;
         if *writes > 1 {
@@ -261,7 +270,7 @@ impl Output for ZeroProgressAppendWriter {
         Ok(accepted)
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> TransferResult<()> {
         Ok(())
     }
 }
@@ -379,7 +388,8 @@ fn test_write_all_zero_progress_after_append_prefix_preserves_publication_facts(
         failure
             .error()
             .source()
-            .and_then(|source| source.downcast_ref::<std::io::Error>())
+            .and_then(|source| source.downcast_ref::<TransferError>())
+            .and_then(TransferError::raw_io_error)
             .map(std::io::Error::kind)
             .unwrap(),
     );
@@ -546,17 +556,23 @@ fn test_partial_write_and_flush_failures_preserve_confirmed_bytes() {
     }
     impl Output for Writer {
         type Item = u8;
-        unsafe fn write_unchecked(&mut self, _: &[u8], _: usize, count: usize) -> std::io::Result<usize> {
+        unsafe fn write_unchecked(&mut self, _: &[u8], _: usize, count: usize) -> TransferResult<usize> {
             if self.accepted == 5 {
-                return Err(std::io::Error::other("write failed after two acknowledgements"));
+                return Err(TransferError::from_io(
+                    std::io::Error::other("write failed after two acknowledgements"),
+                    TransferProgress::Exact(0),
+                ));
             }
             let accepted = count.min(if self.accepted == 0 { 2 } else { 3 });
             self.accepted += accepted;
             Ok(accepted)
         }
-        fn flush(&mut self) -> std::io::Result<()> {
+        fn flush(&mut self) -> TransferResult<()> {
             assert!(self.flush_failure, "partial failure must stop before flush");
-            Err(std::io::Error::other("flush failed"))
+            Err(TransferError::flush(
+                std::io::Error::other("flush failed"),
+                TransferProgress::Exact(0),
+            ))
         }
     }
     impl FileWriterSpi for Writer {

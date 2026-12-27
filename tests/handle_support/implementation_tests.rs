@@ -8,7 +8,6 @@
 
 // handle_support/implementation_tests.rs.
 use std::io::Cursor;
-use std::io::Result as IoResult;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -70,6 +69,9 @@ use qubit_fs::temp::PersistOutcome;
 use qubit_fs::write::WriteAbortOutcome;
 use qubit_fs::write::WriteFailureState;
 use qubit_io::Output;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult as IoResult;
 
 pub(crate) struct BehaviorSpi {
     pub(crate) fail_commit: bool,
@@ -573,9 +575,9 @@ impl Output for Writer {
     type Item = u8;
     unsafe fn write_unchecked(&mut self, _: &[u8], _: usize, count: usize) -> IoResult<usize> {
         if self.fail_write {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "stream secret=top-secret",
+            Err(TransferError::from_io(
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "stream secret=top-secret"),
+                TransferProgress::Exact(0),
             ))
         } else {
             Ok(count)

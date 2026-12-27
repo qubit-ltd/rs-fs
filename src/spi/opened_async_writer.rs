@@ -20,7 +20,7 @@ use crate::metadata::OpenedFileInfo;
 /// use qubit_fs::spi::{AsyncFileWriteSession, OpenedAsyncWriter, SpiFuture};
 /// use qubit_fs::write::{WriteAbortOutcome, WriteFailure};
 /// use qubit_io::AsyncOutput;
-/// use std::io::Result as IoResult;
+/// use qubit_io::TransferResult as IoResult;
 /// use std::pin::Pin;
 /// use std::task::{Context, Poll};
 ///

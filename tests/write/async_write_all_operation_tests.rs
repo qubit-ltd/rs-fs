@@ -19,6 +19,7 @@ use qubit_fs::write::WriteDisposition;
 use qubit_fs::write::WriteFailureState;
 use qubit_fs::write::WriteOptions;
 use qubit_fs::write::WriterState;
+use qubit_io::TransferError;
 
 use crate::async_recording_spi::AsyncCopyStage;
 use crate::async_recording_spi::AsyncRecordingConfig;
@@ -213,7 +214,8 @@ fn test_async_write_all_zero_progress_after_direct_create_new_prefix_is_indeterm
             failure
                 .error()
                 .source()
-                .and_then(|source| source.downcast_ref::<std::io::Error>())
+                .and_then(|source| source.downcast_ref::<TransferError>())
+                .and_then(TransferError::raw_io_error)
                 .map(std::io::Error::kind)
                 .unwrap(),
         );

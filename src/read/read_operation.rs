@@ -83,7 +83,7 @@ impl<'a> ReadOperation<'a> {
                 usize::try_from(remaining.saturating_add(1)).map_or(buffer.len(), |value| value.min(buffer.len()));
             let read = read_retry_interrupted(&mut reader, &mut buffer[..read_len], || Ok(())).map_err(|error| {
                 self.filesystem.core().enrich(
-                    FsError::from_stream_io(error, FsOperation::Read, path),
+                    FsError::from_transfer(error, FsOperation::Read),
                     Some(path),
                     FsOperation::Read,
                 )
@@ -158,7 +158,7 @@ impl<'a> ReadOperation<'a> {
             let read_len = FacadeCore::next_prefix_read_len(result.len(), max_bytes);
             let read = read_retry_interrupted(&mut reader, &mut buffer[..read_len], || Ok(())).map_err(|error| {
                 self.filesystem.core().enrich(
-                    FsError::from_stream_io(error, FsOperation::Read, path),
+                    FsError::from_transfer(error, FsOperation::Read),
                     Some(path),
                     FsOperation::Read,
                 )

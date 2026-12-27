@@ -56,6 +56,9 @@ use qubit_fs::spi::StatRequest;
 use qubit_fs::spi::StatResponse;
 use qubit_fs::write::WriteAbortOutcome;
 use qubit_io::ByteInput;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult as IoTransferResult;
 
 /// Parses a filesystem path used by the provider context cases.
 fn path(value: &str) -> Path {
@@ -287,7 +290,6 @@ fn test_provider_context_sync_read_write_flush_preserves_or_fills_provider() {
 mod asynchronous {
     use std::error::Error;
     use std::future::Future;
-    use std::io::Result as IoResult;
     use std::pin::Pin;
     use std::sync::Arc;
     use std::sync::Mutex;
@@ -334,8 +336,11 @@ mod asynchronous {
     use qubit_io::AsyncInput;
     use qubit_io::AsyncOutput;
 
+    use super::IoTransferResult;
     use super::Marker;
     use super::Stage;
+    use super::TransferError;
+    use super::TransferProgress;
     use super::path;
     use super::stream_error;
 
@@ -420,10 +425,13 @@ mod asynchronous {
             output: &mut [u8],
             index: usize,
             count: usize,
-        ) -> Poll<IoResult<usize>> {
+        ) -> Poll<IoTransferResult<usize>> {
             let this = self.as_mut().get_mut();
             if this.fail {
-                return Poll::Ready(Err(stream_error(this.provider)));
+                return Poll::Ready(Err(TransferError::from_io(
+                    stream_error(this.provider),
+                    TransferProgress::Exact(0),
+                )));
             }
             if this.position == 3 {
                 return Poll::Ready(Ok(0));
@@ -450,10 +458,13 @@ mod asynchronous {
             input: &[u8],
             index: usize,
             count: usize,
-        ) -> Poll<IoResult<usize>> {
+        ) -> Poll<IoTransferResult<usize>> {
             let this = self.get_mut();
             if matches!(this.stage, Stage::Write) {
-                return Poll::Ready(Err(stream_error(this.provider)));
+                return Poll::Ready(Err(TransferError::from_io(
+                    stream_error(this.provider),
+                    TransferProgress::Exact(0),
+                )));
             }
             this.bytes
                 .lock()
@@ -461,10 +472,13 @@ mod asynchronous {
                 .extend_from_slice(&input[index..index + count]);
             Poll::Ready(Ok(count))
         }
-        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<IoResult<()>> {
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<IoTransferResult<()>> {
             let this = self.get_mut();
             if matches!(this.stage, Stage::Flush) {
-                Poll::Ready(Err(stream_error(this.provider)))
+                Poll::Ready(Err(TransferError::flush(
+                    stream_error(this.provider),
+                    TransferProgress::Exact(0),
+                )))
             } else {
                 Poll::Ready(Ok(()))
             }
@@ -526,7 +540,11 @@ mod asynchronous {
         } else {
             "/target"
         };
-        assert_eq!(Some(&path(expected_path)), error.path());
+        assert_eq!(
+            Some(&path(expected_path)),
+            error.path(),
+            "stage={stage:?}, provider={provider:?}"
+        );
         assert_eq!(Some(&path("/target")), error.target());
         let mut source = Error::source(error);
         let mut found_marker = false;

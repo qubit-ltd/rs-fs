@@ -9,7 +9,6 @@ use std::error::Error;
 #[cfg(feature = "async")]
 use std::future::Future;
 use std::io::Error as IoError;
-use std::io::Result as IoResult;
 use std::sync::Arc;
 #[cfg(feature = "async")]
 use std::task::Context;
@@ -52,6 +51,9 @@ use qubit_fs::write::WriteAbortOutcome;
 use qubit_fs::write::WriteFailureState;
 use qubit_fs::write::WriteOptions;
 use qubit_io::Output;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult as IoResult;
 
 const PAYLOAD: &[u8] = b"payload";
 
@@ -78,6 +80,23 @@ impl std::fmt::Display for MarkerCause {
 }
 
 impl Error for MarkerCause {}
+
+fn source_chain_contains<T: Error + 'static>(error: &(dyn Error + 'static)) -> bool {
+    if error.is::<T>() {
+        return true;
+    }
+    if let Some(transfer) = error.downcast_ref::<TransferError>() {
+        return transfer
+            .raw_io_error()
+            .is_some_and(|source| source_chain_contains::<T>(source));
+    }
+    if let Some(io) = error.downcast_ref::<IoError>()
+        && io.get_ref().is_some_and(|source| source_chain_contains::<T>(source))
+    {
+        return true;
+    }
+    error.source().is_some_and(source_chain_contains::<T>)
+}
 
 #[derive(Clone, Copy)]
 enum FailureStage {
@@ -135,7 +154,10 @@ impl Output for Session {
 
     unsafe fn write_unchecked(&mut self, _: &[u8], _: usize, count: usize) -> IoResult<usize> {
         if matches!(self.stage, FailureStage::Write) {
-            Err(stream_error(self.context))
+            Err(TransferError::from_io(
+                stream_error(self.context),
+                TransferProgress::Exact(0),
+            ))
         } else {
             self.accepted += count;
             Ok(count)
@@ -144,7 +166,10 @@ impl Output for Session {
 
     fn flush(&mut self) -> IoResult<()> {
         if matches!(self.stage, FailureStage::Flush) {
-            Err(stream_error(self.context))
+            Err(TransferError::flush(
+                stream_error(self.context),
+                TransferProgress::Exact(0),
+            ))
         } else {
             Ok(())
         }
@@ -230,13 +255,7 @@ fn run_sync(stage: FailureStage, context: ErrorContext) -> bool {
         error.effect_state(),
     );
     let source = Error::source(error).expect("stream cause should be retained");
-    if let Some(cause) = source.downcast_ref::<MarkerCause>() {
-        let _ = cause;
-    } else if let Some(io) = source.downcast_ref::<IoError>() {
-        assert!(io.get_ref().is_some_and(|source| source.is::<MarkerCause>()));
-    } else {
-        panic!("unexpected source type");
-    }
+    assert!(source_chain_contains::<MarkerCause>(source));
     let expected_bytes = if matches!(stage, FailureStage::Write) {
         0
     } else {
@@ -300,7 +319,6 @@ mod asynchronous {
     use super::FsErrorKind;
     use super::FsOperation;
     use super::FsResult;
-    use super::IoError;
     use super::IoResult;
     use super::MarkerCause;
     use super::OpenedFileInfo;
@@ -310,10 +328,13 @@ mod asynchronous {
     use super::Provider;
     use super::ProviderProperties;
     use super::Session;
+    use super::TransferError;
+    use super::TransferProgress;
     use super::WriteAbortOutcome;
     use super::WriteFailureState;
     use super::WriteOptions;
     use super::WriteOutcome;
+    use super::source_chain_contains;
     use super::stream_error;
 
     struct AsyncSession(Session);
@@ -330,7 +351,10 @@ mod asynchronous {
         ) -> Poll<IoResult<usize>> {
             let this = self.get_mut();
             if matches!(this.0.stage, FailureStage::Write) {
-                Poll::Ready(Err(stream_error(this.0.context)))
+                Poll::Ready(Err(TransferError::from_io(
+                    stream_error(this.0.context),
+                    TransferProgress::Exact(0),
+                )))
             } else {
                 this.0.accepted += count;
                 Poll::Ready(Ok(count))
@@ -340,7 +364,10 @@ mod asynchronous {
         fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<IoResult<()>> {
             let this = self.get_mut();
             Poll::Ready(if matches!(this.0.stage, FailureStage::Flush) {
-                Err(stream_error(this.0.context))
+                Err(TransferError::flush(
+                    stream_error(this.0.context),
+                    TransferProgress::Exact(0),
+                ))
             } else {
                 Ok(())
             })
@@ -412,12 +439,7 @@ mod asynchronous {
             failure.error().effect_state(),
         );
         let source = Error::source(failure.error()).expect("stream cause should be retained");
-        assert!(
-            source.downcast_ref::<MarkerCause>().is_some()
-                || source
-                    .downcast_ref::<IoError>()
-                    .is_some_and(|io| { io.get_ref().is_some_and(|source| source.is::<MarkerCause>()) })
-        );
+        assert!(source_chain_contains::<MarkerCause>(source));
         assert_eq!(
             if matches!(stage, FailureStage::Write) {
                 0

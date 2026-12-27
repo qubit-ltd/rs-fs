@@ -16,6 +16,7 @@ use qubit_fs::write::FileWriter;
 use qubit_io::ByteInput;
 use qubit_io::ByteOutput;
 use qubit_io::Input;
+use qubit_io::TransferResult;
 
 /// An input provider that immediately reports end of stream.
 struct OnlyInput;
@@ -23,7 +24,7 @@ struct OnlyInput;
 impl Input for OnlyInput {
     type Item = u8;
 
-    unsafe fn read_unchecked(&mut self, _: &mut [u8], _: usize, _: usize) -> std::io::Result<usize> {
+    unsafe fn read_unchecked(&mut self, _: &mut [u8], _: usize, _: usize) -> TransferResult<usize> {
         Ok(0)
     }
 }

@@ -52,6 +52,8 @@ use qubit_fs::spi::SpiFuture;
 use qubit_fs::spi::StatRequest;
 use qubit_fs::spi::StatResponse;
 use qubit_io::AsyncInput;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
 
 #[derive(Default)]
 struct Counts {
@@ -222,7 +224,7 @@ impl AsyncInput for ScriptedReader {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<io::Result<usize>> {
+    ) -> Poll<qubit_io::TransferResult<usize>> {
         let this = self.as_mut().get_mut();
         let call = this.counts.calls.seq_cst().fetch_add(1) + 1;
         if this.pending_call == Some(call) && !this.pending_returned {
@@ -231,7 +233,10 @@ impl AsyncInput for ScriptedReader {
             return Poll::Pending;
         }
         if this.error_call == Some(call) {
-            return Poll::Ready(Err(io::Error::other("scripted read failure")));
+            return Poll::Ready(Err(TransferError::from_io(
+                io::Error::other("scripted read failure"),
+                TransferProgress::Exact(0),
+            )));
         }
         if this.position == this.bytes.len() {
             return Poll::Ready(Ok(0));

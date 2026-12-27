@@ -86,7 +86,7 @@ impl<'a> WriteOperation<'a> {
         })?;
         if let Err(error) = Output::write_fully(&mut writer, bytes).and_then(|_| Output::flush(&mut writer)) {
             let error = self.filesystem.core().enrich(
-                FsError::from_stream_io(error, FsOperation::Write, path),
+                FsError::from_transfer(error, FsOperation::Write),
                 Some(path),
                 FsOperation::Write,
             );

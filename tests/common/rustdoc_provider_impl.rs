@@ -7,7 +7,6 @@
 // =============================================================================
 use std::collections::BTreeMap;
 use std::io::Cursor;
-use std::io::Result as IoResult;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -56,6 +55,7 @@ use qubit_fs::write::WriteAbortOutcome;
 use qubit_fs::write::WriteDisposition;
 use qubit_fs::write::WriteFailureState;
 use qubit_io::Output;
+use qubit_io::TransferResult as IoResult;
 
 /// Shared path-to-bytes storage used by the in-memory Rustdoc provider.
 type Files = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;

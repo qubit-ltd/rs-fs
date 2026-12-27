@@ -12,6 +12,8 @@ use std::io;
 
 use qubit_io::ByteInput;
 use qubit_io::Input;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
 
 use crate::error::FsEffectState;
 use crate::error::FsError;
@@ -29,8 +31,12 @@ use crate::error::FsErrorKind;
 /// `true` only for an ordinary interrupted I/O error or a filesystem
 /// interruption known to have no effect.
 #[must_use]
-fn retryable(error: &io::Error) -> bool {
-    if let Some(fs_error) = error.get_ref().and_then(|source| source.downcast_ref::<FsError>()) {
+fn retryable(error: &TransferError) -> bool {
+    if let Some(fs_error) = error
+        .raw_io_error()
+        .and_then(io::Error::get_ref)
+        .and_then(|source| source.downcast_ref::<FsError>())
+    {
         return fs_error.kind() == FsErrorKind::Interrupted
             && matches!(fs_error.effect_state(), None | Some(FsEffectState::Unchanged));
     }
@@ -68,9 +74,9 @@ pub(crate) fn read_retry_interrupted<I: ByteInput + ?Sized>(
     input: &mut I,
     output: &mut [u8],
     mut before_read: impl FnMut() -> io::Result<()>,
-) -> io::Result<usize> {
+) -> Result<usize, TransferError> {
     loop {
-        before_read()?;
+        before_read().map_err(|error| TransferError::from_io(error, TransferProgress::Exact(0)))?;
         match Input::read(input, output) {
             Err(error) if retryable(&error) => {}
             result => return result,

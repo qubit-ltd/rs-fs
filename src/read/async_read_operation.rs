@@ -175,7 +175,7 @@ impl<'a> AsyncReadOperation<'a> {
                 .await
                 .map_err(|error| {
                     self.filesystem.core().enrich(
-                        FsError::from_stream_io(error, FsOperation::Read, path),
+                        FsError::from_transfer(error, FsOperation::Read),
                         Some(path),
                         FsOperation::Read,
                     )
@@ -291,7 +291,7 @@ impl<'a> AsyncReadOperation<'a> {
                 .await
                 .map_err(|error| {
                     self.filesystem.core().enrich(
-                        FsError::from_stream_io(error, FsOperation::Read, path),
+                        FsError::from_transfer(error, FsOperation::Read),
                         Some(path),
                         FsOperation::Read,
                     )

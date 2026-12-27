@@ -294,7 +294,12 @@ struct RecordingReader {
 impl Input for RecordingReader {
     type Item = u8;
 
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> std::io::Result<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        output: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         self.read_requests.lock().expect("requests lock").push(count);
         Input::read(&mut self.inner, &mut output[index..index + count])
     }

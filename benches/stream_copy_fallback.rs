@@ -8,7 +8,6 @@
 //! Measures actual facade stream-copy fallback with controlled short I/O.
 
 use std::hint::black_box;
-use std::io::Result as IoResult;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -54,6 +53,7 @@ use qubit_fs::spi::StatResponse;
 use qubit_fs::write::WriteAbortOutcome;
 use qubit_io::Input;
 use qubit_io::Output;
+use qubit_io::TransferResult as IoResult;
 
 /// Isolated per-iteration provider with no native copy primitive.
 struct CopySpi {

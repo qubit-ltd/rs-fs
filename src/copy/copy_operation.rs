@@ -11,6 +11,8 @@ use std::io::Error as IoError;
 use std::io::ErrorKind as IoErrorKind;
 
 use qubit_io::Output;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
 
 use super::CopyConflictPolicy;
 use super::CopyFailure;
@@ -479,7 +481,10 @@ impl<'a> CopyOperation<'a> {
                     return Err(self.io_error(
                         self.target,
                         FsOperation::Write,
-                        IoError::new(IoErrorKind::WriteZero, "failed to write copy chunk"),
+                        TransferError::from_io(
+                            IoError::new(IoErrorKind::WriteZero, "failed to write copy chunk"),
+                            TransferProgress::Exact(0),
+                        ),
                     ));
                 }
                 Ok(count) => written += count,
@@ -555,8 +560,9 @@ impl<'a> CopyOperation<'a> {
     ///
     /// # Returns
     /// A filesystem error with operation, path, and provider context.
-    fn io_error(&self, path: &Path, operation: FsOperation, error: std::io::Error) -> FsError {
-        FsError::from_stream_io(error, operation, path)
+    fn io_error(&self, path: &Path, operation: FsOperation, error: TransferError) -> FsError {
+        FsError::from_transfer(error, operation)
+            .with_path(path.clone())
             .with_missing_provider(self.filesystem.properties().info().provider_id())
     }
 
@@ -594,11 +600,13 @@ mod tests {
     use std::io::Cursor;
     use std::io::Error as IoError;
     use std::io::ErrorKind;
-    use std::io::Result as IoResult;
     use std::time::Duration;
     use std::time::Instant;
 
     use qubit_io::Output;
+    use qubit_io::TransferError;
+    use qubit_io::TransferProgress;
+    use qubit_io::TransferResult as IoResult;
 
     use super::CopyOperation;
     use crate::copy::CopyFailureState;
@@ -752,6 +760,9 @@ mod tests {
     struct StageWriter {
         late_commit_error: bool,
     }
+    fn transfer_error(error: IoError) -> TransferError {
+        TransferError::from_io(error, TransferProgress::Exact(0))
+    }
     impl Output for StageWriter {
         type Item = u8;
         unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> IoResult<usize> {
@@ -763,14 +774,17 @@ mod tests {
             match (WRITE_MODE.with(Cell::get), call) {
                 (1, 0) => {
                     advance_clock();
-                    Err(IoError::new(ErrorKind::Interrupted, "injected interruption"))
+                    Err(transfer_error(IoError::new(
+                        ErrorKind::Interrupted,
+                        "injected interruption",
+                    )))
                 }
                 (2, 0) => {
                     advance_clock();
                     Ok(1)
                 }
                 (3, _) => Ok(0),
-                (4, _) => Err(IoError::other("injected write error")),
+                (4, _) => Err(transfer_error(IoError::other("injected write error"))),
                 (5, 0) => {
                     WRITTEN.with(|bytes| bytes.borrow_mut().push(input[index]));
                     Ok(1)
@@ -781,9 +795,12 @@ mod tests {
                 }
                 (6, 0) => {
                     advance_clock();
-                    Err(IoError::other("real error at deadline"))
+                    Err(transfer_error(IoError::other("real error at deadline")))
                 }
-                (7, 0) => Err(IoError::new(ErrorKind::Interrupted, "retryable interruption")),
+                (7, 0) => Err(transfer_error(IoError::new(
+                    ErrorKind::Interrupted,
+                    "retryable interruption",
+                ))),
                 (7, _) => {
                     WRITTEN.with(|bytes| bytes.borrow_mut().extend_from_slice(&input[index..index + count]));
                     Ok(count)
@@ -792,7 +809,7 @@ mod tests {
                     WRITTEN.with(|bytes| bytes.borrow_mut().push(input[index]));
                     Ok(1)
                 }
-                (9, 0) => Err(IoError::new(
+                (9, 0) => Err(transfer_error(IoError::new(
                     ErrorKind::Interrupted,
                     FsError::new(
                         FsErrorKind::Indeterminate,
@@ -800,7 +817,7 @@ mod tests {
                         "uncertain interrupted write",
                     )
                     .with_effect_state(crate::error::FsEffectState::Indeterminate),
-                )),
+                ))),
                 (0, _) => Ok(count),
                 _ => panic!("unexpected scripted write call"),
             }

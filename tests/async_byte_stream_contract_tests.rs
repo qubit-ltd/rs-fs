@@ -20,6 +20,7 @@ use qubit_fs::write::AsyncFileWriter;
 use qubit_io::AsyncByteInput;
 use qubit_io::AsyncByteOutput;
 use qubit_io::AsyncInput;
+use qubit_io::TransferResult;
 
 struct PinnedInput(PhantomPinned);
 impl AsyncInput for PinnedInput {
@@ -30,7 +31,7 @@ impl AsyncInput for PinnedInput {
         _: &mut [u8],
         _: usize,
         _: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<TransferResult<usize>> {
         Poll::Ready(Ok(0))
     }
 }

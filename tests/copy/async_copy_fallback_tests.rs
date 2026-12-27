@@ -65,6 +65,7 @@ use qubit_fs::write::WriteFailureState;
 use qubit_fs::write::WriterState;
 use qubit_io::AsyncInput;
 use qubit_io::AsyncOutput;
+use qubit_io::TransferResult;
 
 use crate::async_recording_spi::AsyncCopyStage;
 use crate::async_recording_spi::AsyncRecordingConfig;
@@ -223,7 +224,7 @@ impl AsyncInput for EmptyInput {
         _: &mut [u8],
         _: usize,
         _: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<TransferResult<usize>> {
         Poll::Ready(Ok(0))
     }
 }
@@ -236,10 +237,10 @@ impl AsyncOutput for VersionedWriter {
         _: &[u8],
         _: usize,
         count: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<TransferResult<usize>> {
         Poll::Ready(Ok(count))
     }
-    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<TransferResult<()>> {
         Poll::Ready(Ok(()))
     }
 }
@@ -331,7 +332,7 @@ fn test_async_copy_repeated_completed_snapshot_uses_validated_statistics() {
                 ..CopyStats::default()
             },
             CopyOptions::default().with_conflict(CopyConflictPolicy::Skip),
-            CopyFailureState::Unchanged,
+            CopyFailureState::PartiallyPublished,
         ),
         (
             CopyStats {
@@ -917,7 +918,7 @@ fn test_async_copy_violation_uses_skip_publication_facts() {
         )
         .expect("preflight should succeed");
     let failure = ready(operation.execute()).expect_err("non-atomic result must fail the request");
-    assert_eq!(CopyFailureState::Unchanged, failure.state());
+    assert_eq!(CopyFailureState::PartiallyPublished, failure.state());
     assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
 }
 

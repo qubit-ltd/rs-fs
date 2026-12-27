@@ -9,7 +9,6 @@
 
 #[cfg(feature = "async")]
 use std::future::Future;
-use std::io::Result as IoResult;
 #[cfg(feature = "async")]
 use std::pin::Pin;
 use std::sync::Arc;
@@ -88,6 +87,7 @@ use qubit_io::AsyncInput;
 #[cfg(feature = "async")]
 use qubit_io::AsyncOutput;
 use qubit_io::Output;
+use qubit_io::TransferResult as IoResult;
 
 /// Configures provider operations and records copy route dispatches.
 struct RouteProbe {

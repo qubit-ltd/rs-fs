@@ -50,6 +50,8 @@ use qubit_fs::spi::SpiFuture;
 use qubit_fs::spi::StatRequest;
 use qubit_fs::spi::StatResponse;
 use qubit_io::AsyncInput;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
 
 /// Wakes the polling thread by unparking it when the scripted input makes
 /// progress.
@@ -109,21 +111,30 @@ impl AsyncInput for ScriptedInput {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<io::Result<usize>> {
+    ) -> Poll<qubit_io::TransferResult<usize>> {
         let this = self.get_mut();
         this.polls.seq_cst().fetch_add(1);
         match this.step {
-            Step::Error(kind) => Poll::Ready(Err(io::Error::new(kind, "injected"))),
-            Step::TypedInterrupted => Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                FsError::with_source(FsErrorKind::PermissionDenied, FsOperation::Read, "typed", Marker)
-                    .with_provider("script-provider")
-                    .with_effect_state(FsEffectState::Applied),
+            Step::Error(kind) => Poll::Ready(Err(TransferError::from_io(
+                io::Error::new(kind, "injected"),
+                TransferProgress::Exact(0),
             ))),
-            Step::Permission => Poll::Ready(Err(io::Error::other(
-                FsError::with_source(FsErrorKind::PermissionDenied, FsOperation::Read, "typed", Marker)
-                    .with_provider("script-provider")
-                    .with_effect_state(FsEffectState::Applied),
+            Step::TypedInterrupted => Poll::Ready(Err(TransferError::from_io(
+                io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    FsError::with_source(FsErrorKind::PermissionDenied, FsOperation::Read, "typed", Marker)
+                        .with_provider("script-provider")
+                        .with_effect_state(FsEffectState::Applied),
+                ),
+                TransferProgress::Exact(0),
+            ))),
+            Step::Permission => Poll::Ready(Err(TransferError::from_io(
+                io::Error::other(
+                    FsError::with_source(FsErrorKind::PermissionDenied, FsOperation::Read, "typed", Marker)
+                        .with_provider("script-provider")
+                        .with_effect_state(FsEffectState::Applied),
+                ),
+                TransferProgress::Exact(0),
             ))),
             Step::PendingThenData if !this.sent => {
                 this.sent = true;

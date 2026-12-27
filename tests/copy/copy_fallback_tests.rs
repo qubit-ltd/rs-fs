@@ -9,7 +9,6 @@
 
 use std::hint::black_box;
 use std::io::Cursor;
-use std::io::Result as IoResult;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -90,6 +89,9 @@ use qubit_fs::write::WriterState;
 use qubit_io::ByteInput;
 use qubit_io::Input;
 use qubit_io::Output;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult as IoResult;
 
 /// Selects the provider's response to the copy fast path.
 enum CopyResponse {
@@ -653,7 +655,10 @@ impl Input for FailingReader {
     type Item = u8;
 
     unsafe fn read_unchecked(&mut self, _: &mut [u8], _: usize, _: usize) -> IoResult<usize> {
-        Err(std::io::Error::other("injected read failure"))
+        Err(TransferError::from_io(
+            std::io::Error::other("injected read failure"),
+            TransferProgress::Exact(0),
+        ))
     }
 }
 /// Implements byte output for the recording writer.
@@ -661,7 +666,10 @@ impl Output for RecordingWriter {
     type Item = u8;
     unsafe fn write_unchecked(&mut self, buffer: &[u8], _: usize, count: usize) -> IoResult<usize> {
         if self.fail_write {
-            return Err(std::io::Error::other("injected write failure"));
+            return Err(TransferError::from_io(
+                std::io::Error::other("injected write failure"),
+                TransferProgress::Exact(0),
+            ));
         }
         self.bytes
             .lock()
@@ -671,7 +679,10 @@ impl Output for RecordingWriter {
     }
     fn flush(&mut self) -> IoResult<()> {
         if self.fail_flush {
-            Err(std::io::Error::other("injected flush failure"))
+            Err(TransferError::flush(
+                std::io::Error::other("injected flush failure"),
+                TransferProgress::Exact(0),
+            ))
         } else {
             Ok(())
         }
@@ -1471,7 +1482,7 @@ fn test_copy_file_skip_atomicity_violation_is_unchanged() {
                 .with_atomicity(AtomicityRequirement::Required),
         )
         .expect_err("non-atomic skip must violate the requested guarantee");
-    assert_eq!(CopyFailureState::Unchanged, failure.state());
+    assert_eq!(CopyFailureState::PartiallyPublished, failure.state());
     assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
 }
 

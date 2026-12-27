@@ -40,6 +40,55 @@ use qubit_fs::spi::ProviderOperations;
 use qubit_fs::spi::ProviderProperties;
 use qubit_fs::spi::StatRequest;
 use qubit_fs::spi::StatResponse;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult;
+
+fn fs_error_source(error: &TransferError) -> &FsError {
+    let mut current: Option<&(dyn Error + 'static)> = Some(error);
+    while let Some(source) = current {
+        if let Some(error) = source.downcast_ref::<FsError>() {
+            return error;
+        }
+        current = if let Some(transfer) = source.downcast_ref::<TransferError>() {
+            transfer
+                .raw_io_error()
+                .map(|nested| nested as &(dyn Error + 'static))
+                .or_else(|| source.source())
+        } else if let Some(io_error) = source.downcast_ref::<io::Error>() {
+            io_error
+                .get_ref()
+                .map(|nested| nested as &(dyn Error + 'static))
+                .or_else(|| source.source())
+        } else {
+            source.source()
+        };
+    }
+    panic!("transfer error should retain its filesystem source")
+}
+
+fn source_contains<T: Error + 'static>(error: &(dyn Error + 'static)) -> bool {
+    let mut current = Some(error);
+    while let Some(source) = current {
+        if source.is::<T>() {
+            return true;
+        }
+        current = if let Some(transfer) = source.downcast_ref::<TransferError>() {
+            transfer
+                .raw_io_error()
+                .map(|nested| nested as &(dyn Error + 'static))
+                .or_else(|| source.source())
+        } else if let Some(io_error) = source.downcast_ref::<io::Error>() {
+            io_error
+                .get_ref()
+                .map(|nested| nested as &(dyn Error + 'static))
+                .or_else(|| source.source())
+        } else {
+            source.source()
+        };
+    }
+    false
+}
 use qubit_io::Input;
 
 const REQUEST_PATH: &str = "/payload";
@@ -73,7 +122,7 @@ struct ScriptReader {
 impl Input for ScriptReader {
     type Item = u8;
 
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> TransferResult<usize> {
         self.calls.seq_cst().fetch_add(1);
         let target = &mut output[index..index + count];
         loop {
@@ -86,7 +135,10 @@ impl Input for ScriptReader {
             match self.steps.pop_front().expect("script must end with an explicit EOF") {
                 Step::Data(bytes) => self.data = Some((bytes, 0)),
                 Step::OrdinaryInterrupted => {
-                    return Err(io::Error::from(io::ErrorKind::Interrupted));
+                    return Err(TransferError::from_io(
+                        io::Error::from(io::ErrorKind::Interrupted),
+                        TransferProgress::Exact(0),
+                    ));
                 }
                 Step::TypedInterrupted(effect) => {
                     let mut error = FsError::with_source(
@@ -103,36 +155,48 @@ impl Input for ScriptReader {
                     error = error
                         .with_path(Path::parse(REQUEST_PATH).expect("script path"))
                         .with_provider(PROVIDER_ID);
-                    return Err(error.into_io_error());
+                    return Err(TransferError::from_io(
+                        error.into_io_error(),
+                        TransferProgress::Exact(0),
+                    ));
                 }
                 Step::TypedInterruptedKindMismatch => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Interrupted,
-                        FsError::with_source(
-                            FsErrorKind::Io,
-                            FsOperation::Read,
-                            "scripted conflicting interruption",
-                            SourceMarker,
-                        )
-                        .with_effect_state(FsEffectState::Applied)
-                        .with_path(Path::parse(REQUEST_PATH).expect("script path"))
-                        .with_provider(PROVIDER_ID),
+                    return Err(TransferError::from_io(
+                        io::Error::new(
+                            io::ErrorKind::Interrupted,
+                            FsError::with_source(
+                                FsErrorKind::Io,
+                                FsOperation::Read,
+                                "scripted conflicting interruption",
+                                SourceMarker,
+                            )
+                            .with_effect_state(FsEffectState::Applied)
+                            .with_path(Path::parse(REQUEST_PATH).expect("script path"))
+                            .with_provider(PROVIDER_ID),
+                        ),
+                        TransferProgress::Exact(0),
                     ));
                 }
                 Step::TypedInterruptedFromCustomProvider => {
-                    return Err(FsError::with_source(
-                        FsErrorKind::Interrupted,
-                        FsOperation::Read,
-                        "scripted typed interruption",
-                        SourceMarker,
-                    )
-                    .with_provider(CUSTOM_PROVIDER_ID)
-                    .with_path(Path::parse(REQUEST_PATH).expect("script path"))
-                    .with_effect_state(FsEffectState::Applied)
-                    .into_io_error());
+                    return Err(TransferError::from_io(
+                        FsError::with_source(
+                            FsErrorKind::Interrupted,
+                            FsOperation::Read,
+                            "scripted typed interruption",
+                            SourceMarker,
+                        )
+                        .with_provider(CUSTOM_PROVIDER_ID)
+                        .with_path(Path::parse(REQUEST_PATH).expect("script path"))
+                        .with_effect_state(FsEffectState::Applied)
+                        .into_io_error(),
+                        TransferProgress::Exact(0),
+                    ));
                 }
                 Step::OrdinaryError => {
-                    return Err(io::Error::other("scripted ordinary read error"));
+                    return Err(TransferError::from_io(
+                        io::Error::other("scripted ordinary read error"),
+                        TransferProgress::Exact(0),
+                    ));
                 }
                 Step::Eof => return Ok(0),
             }
@@ -155,10 +219,7 @@ fn test_script_reader_preserves_typed_effect_evidence() {
         let mut output = [0; 1];
         let io_error = unsafe { reader.read_unchecked(&mut output, 0, 1) }.expect_err("typed interruption");
         assert_eq!(io::ErrorKind::Interrupted, io_error.kind());
-        let fs_error = io_error
-            .get_ref()
-            .and_then(|source| source.downcast_ref::<FsError>())
-            .expect("typed FsError");
+        let fs_error = fs_error_source(&io_error);
         assert_eq!(expected_effect, fs_error.effect_state());
         assert!(Error::source(fs_error).is_some_and(|source| source.is::<SourceMarker>()));
     }
@@ -324,7 +385,7 @@ fn test_read_all_preserves_typed_error_provider() {
     assert_eq!(Some(&path), error.path());
     assert_eq!(Some(CUSTOM_PROVIDER_ID), error.provider());
     assert_eq!(Some(FsEffectState::Applied), error.effect_state());
-    assert!(Error::source(&error).is_some_and(|source| source.is::<SourceMarker>()));
+    assert!(source_contains::<SourceMarker>(&error));
     assert_eq!(1, calls.load_seq_cst());
 }
 
@@ -340,11 +401,17 @@ fn test_read_all_returns_non_interruption_error_without_retry() {
     assert_eq!(Some(&path), error.path());
     assert_eq!(Some(PROVIDER_ID), error.provider());
     assert_eq!(None, error.effect_state());
-    assert!(Error::source(&error).is_some_and(|source| {
-        source
-            .downcast_ref::<io::Error>()
-            .is_some_and(|source| source.kind() == io::ErrorKind::Other)
-    }));
+    assert_eq!(
+        io::ErrorKind::Other,
+        error
+            .source()
+            .unwrap()
+            .downcast_ref::<TransferError>()
+            .unwrap()
+            .raw_io_error()
+            .unwrap()
+            .kind()
+    );
     assert_eq!(1, calls.load_seq_cst());
 }
 
@@ -362,10 +429,7 @@ fn test_direct_read_fully_stops_on_unsafe_interruption() {
         .read_fully(&mut output)
         .expect_err("unsafe interruption must stop");
     assert_eq!(io::ErrorKind::Other, error.kind());
-    let typed = error
-        .get_ref()
-        .and_then(|e| e.downcast_ref::<FsError>())
-        .expect("FsError payload");
+    let typed = fs_error_source(&error);
     assert_eq!(FsErrorKind::Interrupted, typed.kind());
     assert_eq!(FsOperation::Read, typed.operation());
     assert_eq!(Some(FsEffectState::Applied), typed.effect_state());
@@ -397,10 +461,7 @@ fn test_direct_aggregate_reads_stop_on_each_unsafe_typed_effect() {
             }
             .expect_err("unsafe typed interruption must stop");
             assert_eq!(io::ErrorKind::Other, error.kind());
-            let typed = error
-                .get_ref()
-                .and_then(|e| e.downcast_ref::<FsError>())
-                .expect("direct FsError payload");
+            let typed = fs_error_source(&error);
             assert_eq!(FsErrorKind::Interrupted, typed.kind());
             assert_eq!(FsOperation::Read, typed.operation());
             assert_eq!(Some(effect), typed.effect_state());
@@ -460,10 +521,7 @@ fn test_direct_read_preserves_unsafe_payload_and_partial_buffer() {
     let mut output = [0; 5];
     let error = reader.read_fully(&mut output).expect_err("unsafe interruption stops");
     assert_eq!(io::ErrorKind::Other, error.kind());
-    let typed = error
-        .get_ref()
-        .and_then(|e| e.downcast_ref::<FsError>())
-        .expect("FsError payload");
+    let typed = fs_error_source(&error);
     assert_eq!(FsErrorKind::Interrupted, typed.kind());
     assert_eq!(Some(FsEffectState::Applied), typed.effect_state());
     assert_eq!(b"ab", &output[..2]);
@@ -477,10 +535,7 @@ fn test_direct_read_preserves_unsafe_payload_and_partial_buffer() {
     let mut reader = fs.open_reader(&path, ReadOptions::default()).expect("reader");
     let error = reader.read(&mut output).expect_err("unsafe interruption");
     assert_eq!(io::ErrorKind::Other, error.kind());
-    let typed = error
-        .get_ref()
-        .and_then(|e| e.downcast_ref::<FsError>())
-        .expect("direct FsError payload");
+    let typed = fs_error_source(&error);
     assert_eq!(FsErrorKind::Interrupted, typed.kind());
     assert_eq!(Some(FsEffectState::Applied), typed.effect_state());
     assert_eq!(FsOperation::Read, typed.operation());
@@ -504,7 +559,10 @@ fn test_direct_aggregate_reads_return_ordinary_errors_without_retry() {
         }
         .expect_err("ordinary errors must be returned");
         assert_eq!(io::ErrorKind::Other, error.kind());
-        assert_eq!("scripted ordinary read error", error.to_string());
+        assert_eq!(
+            "scripted ordinary read error",
+            error.raw_io_error().unwrap().to_string()
+        );
         assert_eq!(1, calls.load_seq_cst());
     }
 }
@@ -517,10 +575,7 @@ fn test_direct_read_reclassifies_conflicting_typed_error_but_preserves_other_err
     let mut output = [0; 5];
     let error = reader.read(&mut output).expect_err("conflicting typed error stops");
     assert_eq!(io::ErrorKind::Other, error.kind());
-    let typed = error
-        .get_ref()
-        .and_then(|e| e.downcast_ref::<FsError>())
-        .expect("FsError payload");
+    let typed = fs_error_source(&error);
     assert_eq!(FsErrorKind::Io, typed.kind());
     assert_eq!(FsOperation::Read, typed.operation());
     assert_eq!(Some(FsEffectState::Applied), typed.effect_state());
@@ -533,7 +588,10 @@ fn test_direct_read_reclassifies_conflicting_typed_error_but_preserves_other_err
     let mut reader = fs.open_reader(&path, ReadOptions::default()).expect("reader");
     let error = reader.read(&mut output).expect_err("ordinary error");
     assert_eq!(io::ErrorKind::Other, error.kind());
-    assert_eq!("scripted ordinary read error", error.to_string());
+    assert_eq!(
+        "scripted ordinary read error",
+        error.raw_io_error().unwrap().to_string()
+    );
     assert_eq!(1, calls.load_seq_cst());
 }
 
@@ -627,7 +685,7 @@ fn test_read_prefix_preserves_typed_error_provider() {
     assert_eq!(Some(&path), error.path());
     assert_eq!(Some(CUSTOM_PROVIDER_ID), error.provider());
     assert_eq!(Some(FsEffectState::Applied), error.effect_state());
-    assert!(Error::source(&error).is_some_and(|source| source.is::<SourceMarker>()));
+    assert!(source_contains::<SourceMarker>(&error));
     assert_eq!(1, calls.load_seq_cst());
 }
 
@@ -643,11 +701,17 @@ fn test_read_prefix_returns_non_interruption_error_without_retry() {
     assert_eq!(Some(&path), error.path());
     assert_eq!(Some(PROVIDER_ID), error.provider());
     assert_eq!(None, error.effect_state());
-    assert!(Error::source(&error).is_some_and(|source| {
-        source
-            .downcast_ref::<io::Error>()
-            .is_some_and(|source| source.kind() == io::ErrorKind::Other)
-    }));
+    assert_eq!(
+        io::ErrorKind::Other,
+        error
+            .source()
+            .unwrap()
+            .downcast_ref::<TransferError>()
+            .unwrap()
+            .raw_io_error()
+            .unwrap()
+            .kind()
+    );
     assert_eq!(1, calls.load_seq_cst());
 }
 

@@ -14,6 +14,8 @@ use std::fmt::Formatter;
 use std::fmt::Result as FmtResult;
 use std::io;
 
+use qubit_io::TransferError;
+
 use crate::error::FsEffectState;
 use crate::error::FsErrorKind;
 use crate::error::FsOperation;
@@ -149,7 +151,94 @@ impl FsError {
     /// A filesystem error retaining `error` as its source.
     #[inline]
     pub fn from_io(error: io::Error, operation: FsOperation) -> Self {
-        let kind = match error.kind() {
+        let kind = Self::kind_from_io(error.kind());
+        Self::with_source(kind, operation, "stream I/O failed", error)
+    }
+
+    /// Wraps a byte-transfer error with filesystem operation context.
+    ///
+    /// # Parameters
+    /// - `error`: Transfer failure, including its confirmed progress details.
+    /// - `operation`: Filesystem operation in progress when it occurred.
+    ///
+    /// # Returns
+    /// A filesystem error retaining the transfer failure as its source.
+    #[inline]
+    pub(crate) fn from_transfer(error: TransferError, operation: FsOperation) -> Self {
+        let source_error = Self::find_transfer_source(&error).map(|source| {
+            (
+                source.kind,
+                source.path.clone(),
+                source.target.clone(),
+                source.failure_path.clone(),
+                source.failure_target.clone(),
+                source.provider.clone(),
+                source.required_capability,
+                source.effect_state,
+            )
+        });
+        let kind = if error.kind() == io::ErrorKind::InvalidData {
+            // qubit-io uses InvalidData for stream contract violations such as
+            // forbidden WouldBlock and Interrupted results.
+            FsErrorKind::Io
+        } else if source_error.is_some() {
+            source_error.as_ref().map_or(FsErrorKind::Io, |source| source.0)
+        } else {
+            Self::kind_from_io(error.kind())
+        };
+        let mut result = Self::with_source(kind, operation, "stream transfer failed", error);
+        if let Some(source) = source_error {
+            result.path = source.1;
+            result.target = source.2;
+            result.failure_path = source.3;
+            result.failure_target = source.4;
+            result.provider = source.5;
+            result.required_capability = source.6;
+            result.effect_state = source.7;
+        }
+        result
+    }
+
+    /// Finds an embedded filesystem error through transfer and I/O wrappers.
+    ///
+    /// # Parameters
+    /// - `error`: Transfer error whose cause chain is inspected.
+    ///
+    /// # Returns
+    /// The first embedded filesystem error, if one is present.
+    fn find_transfer_source(error: &TransferError) -> Option<&Self> {
+        let mut current: Option<&(dyn Error + 'static)> = Some(error);
+        while let Some(cause) = current {
+            if let Some(source) = cause.downcast_ref::<Self>() {
+                return Some(source);
+            }
+            current = if let Some(transfer) = cause.downcast_ref::<TransferError>() {
+                transfer
+                    .raw_io_error()
+                    .map(|nested| nested as &(dyn Error + 'static))
+                    .or_else(|| cause.source())
+            } else if let Some(io_error) = cause.downcast_ref::<io::Error>() {
+                io_error
+                    .get_ref()
+                    .map(|nested| nested as &(dyn Error + 'static))
+                    .or_else(|| cause.source())
+            } else {
+                cause.source()
+            };
+        }
+        None
+    }
+
+    /// Maps a standard I/O category to its filesystem category.
+    ///
+    /// # Parameters
+    /// - `error_kind`: Standard I/O category to map.
+    ///
+    /// # Returns
+    /// The corresponding filesystem error category.
+    #[inline]
+    fn kind_from_io(error_kind: io::ErrorKind) -> FsErrorKind {
+        match error_kind {
             io::ErrorKind::NotFound => FsErrorKind::NotFound,
             io::ErrorKind::AlreadyExists => FsErrorKind::AlreadyExists,
             io::ErrorKind::DirectoryNotEmpty => FsErrorKind::Conflict,
@@ -165,8 +254,7 @@ impl FsError {
             io::ErrorKind::OutOfMemory => FsErrorKind::ResourceLimitExceeded,
             io::ErrorKind::InvalidData => FsErrorKind::DataCorruption,
             _ => FsErrorKind::Io,
-        };
-        Self::with_source(kind, operation, "stream I/O failed", error)
+        }
     }
 
     /// Restores a filesystem error transported through an I/O boundary.

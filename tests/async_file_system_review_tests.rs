@@ -11,7 +11,6 @@
 
 mod common;
 
-use std::io::Result as IoResult;
 use std::pin::Pin;
 use std::task::Poll;
 
@@ -89,6 +88,7 @@ use qubit_fs::write::WriteOptions;
 use qubit_fs::write::WriterState;
 use qubit_io::AsyncInput;
 use qubit_io::AsyncOutput;
+use qubit_io::TransferResult as IoResult;
 
 use crate::common::internal::async_recording_spi::AsyncCopyStage;
 use crate::common::internal::async_recording_spi::AsyncRecordingConfig;

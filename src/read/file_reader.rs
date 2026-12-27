@@ -12,10 +12,10 @@ use std::fmt::Formatter;
 use std::fmt::Result as FmtResult;
 use std::io::Error as IoError;
 use std::io::ErrorKind as IoErrorKind;
-use std::io::Result as IoResult;
 
 use qubit_io::ByteInput;
 use qubit_io::Input;
+use qubit_io::TransferError;
 
 use crate::error::FsEffectState;
 use crate::error::FsError;
@@ -125,7 +125,7 @@ impl Input for FileReader {
     /// `index..index + count` must be a valid range within `output`, and the
     /// addition must not overflow.
     #[inline]
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> IoResult<usize> {
+    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> Result<usize, TransferError> {
         // SAFETY: The caller guarantees the same range contract required by
         // the wrapped input.
         unsafe { self.inner.read_unchecked(output, index, count) }.map_err(|error| {
@@ -133,15 +133,16 @@ impl Input for FileReader {
                 return error;
             }
             let unsafe_typed = error
-                .get_ref()
+                .raw_io_error()
+                .and_then(IoError::get_ref)
                 .and_then(|source| source.downcast_ref::<FsError>())
                 .is_some_and(|typed| {
                     typed.kind() != FsErrorKind::Interrupted
                         || !matches!(typed.effect_state(), None | Some(FsEffectState::Unchanged))
                 });
             if unsafe_typed {
-                let source = error.into_inner().expect("typed interruption retains its source");
-                IoError::other(source)
+                let progress = error.progress();
+                TransferError::from_io(IoError::other(error), progress)
             } else {
                 error
             }

@@ -8,7 +8,6 @@
 //! Public copy recovery contract against an observable in-memory destination.
 
 use std::io::Error as IoError;
-use std::io::Result as IoResult;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -51,6 +50,9 @@ use qubit_fs::write::WriterRecovery;
 use qubit_fs::write::WriterState;
 use qubit_io::Input;
 use qubit_io::Output;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult as IoResult;
 
 /// Selects the point at which the scripted source read fails or exceeds a
 /// limit.
@@ -179,10 +181,16 @@ impl Input for ScriptedReader {
 
     unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> IoResult<usize> {
         if matches!(self.scenario, ReadScenario::FailImmediately) && self.position == 0 {
-            return Err(IoError::other("injected read failure"));
+            return Err(TransferError::from_io(
+                IoError::other("injected read failure"),
+                TransferProgress::Exact(0),
+            ));
         }
         if matches!(self.scenario, ReadScenario::FailAfterPrefix) && self.position >= 2 {
-            return Err(IoError::other("injected read failure"));
+            return Err(TransferError::from_io(
+                IoError::other("injected read failure"),
+                TransferProgress::Exact(0),
+            ));
         }
         if self.position >= 4 {
             return Ok(0);
@@ -382,6 +390,8 @@ mod asynchronous {
     use super::SpiFuture;
     use super::StatRequest;
     use super::StatResponse;
+    use super::TransferError;
+    use super::TransferProgress;
     use super::VisibleTarget;
     use super::WriteAbortOutcome;
     use super::WriterMode;
@@ -454,7 +464,10 @@ mod asynchronous {
             if matches!(this.scenario, ReadScenario::FailImmediately) && this.position == 0
                 || matches!(this.scenario, ReadScenario::FailAfterPrefix) && this.position >= 2
             {
-                return Poll::Ready(Err(IoError::other("injected read failure")));
+                return Poll::Ready(Err(TransferError::from_io(
+                    IoError::other("injected read failure"),
+                    TransferProgress::Exact(0),
+                )));
             }
             if this.position >= 4 {
                 return Poll::Ready(Ok(0));

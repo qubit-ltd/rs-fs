@@ -10,9 +10,9 @@
 use std::fmt::Debug;
 use std::fmt::Formatter;
 use std::fmt::Result as FmtResult;
-use std::io::Error as IoError;
 
 use qubit_io::AsyncOutput;
+use qubit_io::TransferError;
 
 use crate::AsyncFileSystem;
 use crate::error::FsError;
@@ -312,9 +312,9 @@ async fn execute_write(
 ///
 /// # Returns
 /// The filesystem error with provider and target context restored.
-fn contextual(filesystem: &AsyncFileSystem, error: IoError, path: &Path) -> FsError {
+fn contextual(filesystem: &AsyncFileSystem, error: TransferError, path: &Path) -> FsError {
     filesystem.core().enrich(
-        FsError::from_stream_io(error, FsOperation::Write, path),
+        FsError::from_transfer(error, FsOperation::Write),
         Some(path),
         FsOperation::Write,
     )
@@ -374,12 +374,12 @@ impl Debug for AsyncWriteAllOperation {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Result as IoResult;
     use std::pin::Pin;
     use std::task::Context;
     use std::task::Poll;
 
     use qubit_io::AsyncOutput;
+    use qubit_io::TransferResult as IoResult;
 
     use crate::AsyncFileSystem;
     use crate::Path;
