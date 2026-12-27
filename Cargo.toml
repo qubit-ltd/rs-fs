@@ -1,13 +1,12 @@
 [package]
 name = "qubit-fs"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-fs"
 description = "Provider-neutral synchronous and asynchronous filesystem abstraction for Rust"
-homepage = "https://github.com/qubit-ltd/rs-fs"
 documentation = "https://docs.rs/qubit-fs"
 readme = "README.md"
 keywords = ["filesystem", "storage", "spi", "path", "qubit"]
@@ -40,10 +39,10 @@ async = []
 fluent-uri = "^0.4"
 
 qubit-budget = "^0.11"
-qubit-redact = { version = "^0.11", features = ["uri"] }
+qubit-redact = { version = "^0.12", features = ["uri"] }
 qubit-operation = "^0.4"
-qubit-io = "^0.20"
-qubit-atomic = { version = "0.19.0" }
+qubit-io = "^0.21"
+qubit-atomic = "^0.19"
 
 [dev-dependencies]
 criterion = "^0.8"

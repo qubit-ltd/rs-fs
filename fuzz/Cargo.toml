@@ -12,7 +12,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "^0.4"
-qubit-fs = { version = "^0.4", path = "../" }
+qubit-fs = { path = "..", version = "^0.5" }
 
 [[bin]]
 name = "path_uri"
