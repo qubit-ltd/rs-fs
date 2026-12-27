@@ -2,7 +2,7 @@
 
 [English](user_guide.md) | 简体中文
 
-本手册针对 `qubit-fs` `0.4`、Rust 1.100.1 及以上版本。读者是通过已配置文件系统发布报告，
+本手册针对 `qubit-fs` `0.5`、Rust 1.100.1 及以上版本。读者是通过已配置文件系统发布报告，
 并需要在写入、复制或取消未正常完成时保留恢复信息的 Rust 应用开发者。
 
 ## 手册目标与读者
@@ -49,8 +49,8 @@
 
 ## 安装与最小配置
 
-2026-11-24 查询 crates.io 公开索引时，`qubit-fs` 最高版本为 0.3.3，尚无
-0.4 发布版本。请在 `rs-fs` 同级创建独立 Cargo 项目（例如 `report-app`），
+2026-11-24 查询 crates.io 公开索引时，`qubit-fs` 最高版本为 0.3，尚无
+0.5 发布版本。请在 `rs-fs` 同级创建独立 Cargo 项目（例如 `report-app`），
 使用下方标记的源码依赖。将[README 完整示例](../README.zh_CN.md#快速开始)
 复制到 `report-app/src/main.rs`，然后运行
 `cargo run --manifest-path ../report-app/Cargo.toml`，预期输出 `report ready`。
@@ -58,7 +58,7 @@
 <!-- dependencies: quick-start -->
 ```toml
 [dependencies]
-qubit-fs = { version = "0.4", path = "../rs-fs" }
+qubit-fs = { version = "0.5", path = "../rs-fs" }
 qubit-fs-local = { path = "../rs-fs-local" }
 tempfile = "3"
 ```
@@ -66,7 +66,7 @@ tempfile = "3"
 <!-- dependencies: quick-start-async -->
 ```toml
 [dependencies]
-qubit-fs = { version = "0.4", path = "../rs-fs", features = ["async"] }
+qubit-fs = { version = "0.5", path = "../rs-fs", features = ["async"] }
 ```
 
 <!-- release-status: quick-start -->
@@ -78,7 +78,7 @@ checked = "2026-11-24"
 
 默认 feature 集为空，只提供同步 API。需要异步 API 时，在上方同一个源码依赖中开启
 `async` feature；执行器由应用选择，库不要求 Tokio。已发布的 0.11 local adapter
-尚未验证与 `qubit-fs` 0.4 的兼容性；兼容发布版本可用前，请使用与 0.4 源码一同构建的 provider。
+尚未验证与 `qubit-fs` 0.5 的兼容性；兼容发布版本可用前，请使用与 0.5 源码一同构建的 provider。
 
 ## 核心工作流
 
@@ -496,7 +496,7 @@ source 和上下文。应检查该 payload 及其 effect 后再决定如何处�
 `PersistOptions::default()` 默认不覆盖目标、要求 `AtomicityRequirement::Required`、保留
 portable metadata，且不创建父目录。Required 原子性不等于持久性保证。业务可以接受较弱原子性
 时，才显式设置 `with_atomicity(AtomicityRequirement::Preferred)`；这也不保证持久化一定成功。
-选项和默认值见 [`PersistOptions` Rustdoc](https://docs.rs/qubit-fs/0.4/qubit_fs/temp/struct.PersistOptions.html)。
+选项和默认值见 [`PersistOptions` Rustdoc](https://docs.rs/qubit-fs/0.5/qubit_fs/temp/struct.PersistOptions.html)。
 
 没有原生 copy，或提供者明确无副作用地拒绝 fast path 后，门面可以执行允许范围内的文件
 流式复制；原生复制失败不会触发自动重试。`CopyMethod::Streamed` 仅表示门面拥有的流式回退；
@@ -927,7 +927,7 @@ metadata，流会失败，不会返回缺少 metadata 的条目。同步 `Direct
 
 ## 托管操作与 0.3 迁移
 
-0.4 保留 `FileSystem` 与 `AsyncFileSystem` 的现有直接方法，但明确标为**非托管**操作：它们不通过
+0.5 保留 `FileSystem` 与 `AsyncFileSystem` 的现有直接方法，但明确标为**非托管**操作：它们不通过
 `qubit-operation` 获得取消、释放或 settlement 跟踪。binding 提交的目标由传入的 manager view 决定：
 根 manager view 提交到 manager 根级；`scope.manager()` 则保留该 view 表示的 parent 目标。
 `FsExecutionBinding::with_group` 在当前目标上叠加 group 归属，包括 parent 目标。另一种入口是 facade 的

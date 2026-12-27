@@ -2,10 +2,10 @@
 
 [中文版本](provider_guide.zh_CN.md)
 
-This guide targets `qubit-fs` 0.4 provider authors. It explains the smallest
+This guide targets `qubit-fs` 0.5 provider authors. It explains the smallest
 provider that can be trusted by the `FileSystem` facade, and the checks to run
 before publishing an adapter. Legacy direct-facade contracts remain
-non-managed; the final section describes the 0.4 managed SPI. It is not a
+non-managed; the final section describes the 0.5 managed SPI. It is not a
 backend tutorial, a credential manager, or a promise that every backend
 supports every operation.
 
@@ -485,7 +485,7 @@ preserves the original request; Required checksum is rejected with
 Use a complete `read_all` when that guarantee is needed. Return and consumption
 bounds do not promise an identical bound on provider network prefetch.
 
-## 12. Opening failures and recovery in 0.4
+## 12. Opening failures and recovery in 0.5
 
 `open_writer`, `create_temp_file`, and `create_temp_directory` return
 `OpenFailure<R>` in both facades. There are four recovery cases to distinguish:
@@ -739,7 +739,7 @@ documentation and inspect the target.
 
 ## Managed SPI migration
 
-Version 0.4 preserves direct `FileSystem` and `AsyncFileSystem` methods as
+Version 0.5 preserves direct `FileSystem` and `AsyncFileSystem` methods as
 non-managed compatibility entry points. Those methods use the facade's own SPI
 and cached properties, with facade-owned preflight. Provider work requiring
 managed stop, release, and settlement semantics uses the owned preparation protocols:

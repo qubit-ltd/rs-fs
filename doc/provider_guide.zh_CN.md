@@ -2,10 +2,10 @@
 
 [English version](provider_guide.md)
 
-本指南面向 `qubit-fs` 0.4 的 provider 作者，说明如何实现一个能够被
+本指南面向 `qubit-fs` 0.5 的 provider 作者，说明如何实现一个能够被
 `FileSystem` 门面信任的最小 provider，以及发布适配器前应完成的检查。它不是后端
 教程、凭据管理器，也不承诺所有后端都支持每个操作。旧的直接门面契约属于非托管入口；
-本指南末尾说明 0.4 的托管 SPI。
+本指南末尾说明 0.5 的托管 SPI。
 
 ## 1. 门面与 SPI 的信任边界
 
@@ -439,7 +439,7 @@ Conditional 或不支持范围读取的 provider 仍可顺序读取前缀。Best
 保留原请求；Required checksum 会返回 `RequirementNotMet`，因为仅读取前缀不能确认
 完整校验。需要该保证时使用完整的 `read_all`。返回和消费上限不等于网络预取量保证。
 
-## 12. 0.4 的打开失败与恢复协议
+## 12. 0.5 的打开失败与恢复协议
 
 同步、异步门面的 `open_writer`、`create_temp_file` 和 `create_temp_directory`
 均返回 `OpenFailure<R>`。恢复时应区分四种情形：
@@ -615,7 +615,7 @@ provider 在保存诊断前负责清洗值。句柄处于 `Persisted` 或 `Kept`
 
 ## 托管 SPI 迁移
 
-0.4 保留 `FileSystem` 与 `AsyncFileSystem` 的直接方法作为非托管兼容入口。这些方法使用 facade 自身的 SPI
+0.5 保留 `FileSystem` 与 `AsyncFileSystem` 的直接方法作为非托管兼容入口。这些方法使用 facade 自身的 SPI
 和缓存属性，预检由 facade 负责。需要托管停止、释放和 settlement 语义的 provider 工作使用 owned 准备协议：
 `ManagedFsReadSpi`、`ManagedFsMutationSpi` 和 `ManagedFsTreeSpi`。
 准备阶段不能启动 I/O。拒绝准备时须返还同一个 owned request，包括其中的缓冲区。manager 认领 prepared

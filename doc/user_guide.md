@@ -2,7 +2,7 @@
 
 [简体中文](user_guide.zh_CN.md) | English
 
-This guide describes `qubit-fs` `0.4` for Rust 1.100.1 and later. It is for
+This guide describes `qubit-fs` `0.5` for Rust 1.100.1 and later. It is for
 applications that publish reports through a configured filesystem and need to
 retain recovery facts when a write, copy, or cancellation does not complete
 normally.
@@ -21,7 +21,7 @@ Use this guide when an application must:
 
 The guide covers the public `qubit_fs` API and application-facing recovery
 patterns. Existing direct facade examples are non-managed compatibility calls;
-the final chapter describes 0.4 managed-operation migration. It does not replace
+the final chapter describes 0.5 managed-operation migration. It does not replace
 the provider guide or promise behavior that is not stated by the public API and tests.
 
 ## Conceptual Model
@@ -63,7 +63,7 @@ limits.
 ## Installation and Minimal Configuration
 
 The public crates.io index checked on 2026-11-24 lists `qubit-fs` only through
-0.3.3, so version 0.4 is not installable from the registry. Create an independent
+0.3, so version 0.5 is not installable from the registry. Create an independent
 Cargo project (for example `report-app`) beside `rs-fs` and use these marked
 source dependencies. Copy the complete report program from the [README](../README.md#quick-start)
 to `report-app/src/main.rs`; then run
@@ -72,7 +72,7 @@ to `report-app/src/main.rs`; then run
 <!-- dependencies: quick-start -->
 ```toml
 [dependencies]
-qubit-fs = { version = "0.4", path = "../rs-fs" }
+qubit-fs = { version = "0.5", path = "../rs-fs" }
 qubit-fs-local = { path = "../rs-fs-local" }
 tempfile = "3"
 ```
@@ -80,7 +80,7 @@ tempfile = "3"
 <!-- dependencies: quick-start-async -->
 ```toml
 [dependencies]
-qubit-fs = { version = "0.4", path = "../rs-fs", features = ["async"] }
+qubit-fs = { version = "0.5", path = "../rs-fs", features = ["async"] }
 ```
 
 <!-- release-status: quick-start -->
@@ -93,8 +93,8 @@ checked = "2026-11-24"
 The default feature set is empty and provides synchronous APIs. Enable the
 `async` feature on the same source dependency above for asynchronous APIs. The
 application chooses its executor; the library does not require Tokio. The
-published 0.11 local adapter has not been validated against `qubit-fs` 0.4, so
-use a provider built against the same 0.4 source until compatible releases are
+published 0.11 local adapter has not been validated against `qubit-fs` 0.5, so
+use a provider built against the same 0.5 source until compatible releases are
 available.
 
 ## Core Workflow
@@ -583,7 +583,7 @@ publication does not change that publication into an unchanged result.
 and `create_parent = false`. Required atomicity does not guarantee durability.
 When the application can accept a weaker atomicity requirement, set
 `with_atomicity(AtomicityRequirement::Preferred)` explicitly; this does not
-guarantee that persistence will succeed. See [`PersistOptions` Rustdoc](https://docs.rs/qubit-fs/0.4/qubit_fs/temp/struct.PersistOptions.html)
+guarantee that persistence will succeed. See [`PersistOptions` Rustdoc](https://docs.rs/qubit-fs/0.5/qubit_fs/temp/struct.PersistOptions.html)
 for the options and defaults.
 
 The facade can perform allowlisted file-like stream copy without native
@@ -1100,7 +1100,7 @@ snapshot. This does not authorize another source mutation.
 
 ## Managed operations and 0.3 migration
 
-Version 0.4 keeps the existing direct methods on both `FileSystem` and
+Version 0.5 keeps the existing direct methods on both `FileSystem` and
 `AsyncFileSystem` as explicitly **non-managed** operations. They do not acquire
 cancellation, release, or settlement tracking from `qubit-operation`. For
 binding submissions, the supplied manager view determines the target: a root

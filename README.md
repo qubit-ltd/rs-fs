@@ -15,7 +15,7 @@ or an async runtime for you.
 ## Quick Start
 
 The public crates.io index checked on 2026-11-24 lists `qubit-fs` only through
-0.3.3, so version 0.4 is not installable from the registry. For now, create an
+0.3, so version 0.5 is not installable from the registry. For now, create an
 independent Cargo project (for example `report-app`) beside `rs-fs`, put the
 marked dependency block below in its `Cargo.toml`, and copy the complete program
 in the [Direct-call compatibility example](#direct-call-compatibility-example)
@@ -27,7 +27,7 @@ automated consumer fixture tests only the core crate.
 <!-- dependencies: quick-start -->
 ```toml
 [dependencies]
-qubit-fs = { version = "0.4", path = "../rs-fs" }
+qubit-fs = { version = "0.5", path = "../rs-fs" }
 qubit-fs-local = { path = "../rs-fs-local" }
 tempfile = "3"
 ```
@@ -35,7 +35,7 @@ tempfile = "3"
 <!-- dependencies: quick-start-async -->
 ```toml
 [dependencies]
-qubit-fs = { version = "0.4", path = "../rs-fs", features = ["async"] }
+qubit-fs = { version = "0.5", path = "../rs-fs", features = ["async"] }
 ```
 
 <!-- release-status: quick-start -->
@@ -47,7 +47,7 @@ checked = "2026-11-24"
 
 The default feature set is empty: it exposes the synchronous API and does not
 start threads. The optional `async` feature exposes async APIs without selecting
-an executor. Version 0.4 introduces owned provider operations and explicit
+an executor. Version 0.5 introduces owned provider operations and explicit
 execution bindings; see the [managed operation migration](doc/user_guide.md#managed-operations-and-03-migration)
 and [provider guide](doc/provider_guide.md#managed-spi-migration).
 
@@ -58,7 +58,7 @@ chooses the storage authority. This example creates an isolated local root,
 writes a report, reads it with a 1 KiB limit, and prints `report ready`.
 The temporary directory is removed when the demo ends. This direct-call example
 shows the non-managed compatibility API. The referenced `qubit-fs-local` release
-is not asserted to implement the 0.4 SPI; use a provider built for 0.4 before
+is not asserted to implement the 0.5 SPI; use a provider built for 0.5 before
 using the snippet as an integration example.
 
 The Quick Start program demonstrates integration with `qubit-fs-local`; its
