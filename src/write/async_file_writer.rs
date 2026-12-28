@@ -542,7 +542,7 @@ impl AsyncOutput for AsyncFileWriter {
                     this.state = WriterState::Indeterminate;
                     return Poll::Ready(Err(TransferError::from_io(error, TransferProgress::Exact(0))));
                 }
-                if count > 0 && written == 0 && this.written_bytes > 0 {
+                if count > 0 && written == 0 {
                     this.state = WriterState::Indeterminate;
                 }
                 Poll::Ready(Ok(written))

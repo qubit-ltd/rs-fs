@@ -237,6 +237,56 @@ fn test_async_write_all_zero_progress_after_direct_create_new_prefix_is_indeterm
 }
 
 #[test]
+fn test_async_write_all_first_zero_progress_preserves_snapshot_on_retry() {
+    let (filesystem, probe) = async_recording_file_system(AsyncRecordingConfig {
+        writer_zero_progress_after: Some(0),
+        writer_direct: true,
+        ..Default::default()
+    });
+    let mut operation = filesystem
+        .begin_write_all(
+            Path::parse("/target").expect("valid target"),
+            b"data".to_vec(),
+            WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+        )
+        .expect("preflight succeeds");
+    let failure = ready(operation.execute()).expect_err("first nonempty zero progress is WriteZero");
+
+    assert_eq!(0, failure.written_bytes());
+    assert_eq!(WriteFailureState::Indeterminate, failure.state());
+    assert_eq!(
+        std::io::ErrorKind::WriteZero,
+        failure
+            .error()
+            .source()
+            .and_then(|source| source.downcast_ref::<TransferError>())
+            .and_then(TransferError::raw_io_error)
+            .map(std::io::Error::kind)
+            .unwrap(),
+    );
+    assert_eq!(
+        AsyncWriteAllOperationState::Failed(WriteFailureState::Indeterminate),
+        operation.state()
+    );
+    assert!(operation.has_recovery());
+    assert_eq!(
+        WriterState::Indeterminate,
+        match operation.recovery().unwrap() {
+            AsyncWriterRecovery::Opened(writer) => writer.state(),
+            AsyncWriterRecovery::Rejected(_) => panic!("fixture returns a validated writer"),
+        }
+    );
+    assert_eq!(0, probe.writer_commits());
+    let calls = probe.calls();
+    let retry = ready(operation.execute()).expect_err("repeated execution preserves failure snapshot");
+    assert_eq!(FsErrorKind::InvalidState, retry.error().kind());
+    assert_eq!(WriteFailureState::Indeterminate, retry.state());
+    assert_eq!(0, retry.written_bytes());
+    assert_eq!(calls, probe.calls());
+    assert_eq!(0, probe.writer_commits());
+}
+
+#[test]
 fn test_async_write_all_zero_progress_after_staged_prefix_preserves_failure_snapshot() {
     let (filesystem, probe) = async_recording_file_system(AsyncRecordingConfig {
         writer_zero_progress_after: Some(2),

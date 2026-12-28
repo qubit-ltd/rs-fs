@@ -572,7 +572,7 @@ impl Output for FileWriter {
                     self.state = WriterState::Indeterminate;
                     return Err(TransferError::from_io(error, TransferProgress::Exact(0)));
                 }
-                if count > 0 && value == 0 && self.written_bytes > 0 {
+                if count > 0 && value == 0 {
                     self.state = WriterState::Indeterminate;
                 }
                 Ok(value)
