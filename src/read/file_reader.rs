@@ -27,9 +27,12 @@ use crate::metadata::OpenedFileInfo;
 /// Aggregate reads retry ordinary interruptions and typed interruptions whose
 /// effect is absent or [`FsEffectState::Unchanged`]. A typed interruption with
 /// another effect, or with a conflicting error kind, is returned with outer
-/// [`IoErrorKind::Other`]; its original [`FsError`] remains the direct error
-/// payload. A failed aggregate read may already have written bytes into its
-/// destination buffer; those bytes are not rolled back.
+/// [`IoErrorKind::Other`]. The raw I/O error's direct payload is the original
+/// failed-call [`TransferError`], whose raw I/O error contains the original
+/// [`FsError`]. Inspect those layers in that order before reading the effect.
+/// A failed aggregate read may already have written a prefix into its
+/// destination buffer; its aggregate progress can include that prefix, and the
+/// bytes are not rolled back.
 ///
 /// # Examples
 ///
@@ -43,11 +46,56 @@ use crate::metadata::OpenedFileInfo;
 /// use qubit_fs::Path;
 /// use qubit_fs::read::ReadOptions;
 /// use qubit_io::Input;
+/// use qubit_io::TransferError;
+/// use qubit_io::TransferProgress;
+/// use qubit_fs::error::FsEffectState;
+/// use qubit_fs::error::FsError;
+/// use qubit_fs::error::FsErrorKind;
+/// use qubit_fs::error::FsOperation;
+/// use std::error::Error;
+/// use std::io;
 ///
 /// let mut reader: FileReader = filesystem.open_reader(&Path::parse("/report")?, ReadOptions::default())?;
 /// let mut prefix = [0; 3];
 /// assert_eq!(3, reader.read_fully(&mut prefix)?);
 /// assert_eq!(*b"rep", prefix);
+///
+/// // Model the nested error returned for a provider interruption that may
+/// // already have taken effect. Public callers inspect the outer layers first.
+/// let typed = FsError::with_source(
+///     FsErrorKind::Interrupted,
+///     FsOperation::Read,
+///     "provider read interrupted",
+///     io::Error::other("provider detail"),
+/// )
+/// .with_path(Path::parse("/report")?)
+/// .with_provider("example-provider")
+/// .with_effect_state(FsEffectState::Applied);
+/// let failed_call = TransferError::from_io(
+///     typed.into_io_error(),
+///     TransferProgress::Exact(0),
+/// );
+/// let failure = TransferError::from_io(
+///     io::Error::other(failed_call),
+///     TransferProgress::Exact(0),
+/// );
+/// let outer = failure.raw_io_error().expect("outer I/O error");
+/// assert_eq!(io::ErrorKind::Other, outer.kind());
+/// let failed_call = outer
+///     .get_ref()
+///     .and_then(|source| source.downcast_ref::<TransferError>())
+///     .expect("direct payload is the failed-call transfer error");
+/// assert_eq!(TransferProgress::Exact(0), failed_call.progress());
+/// let typed = failed_call
+///     .raw_io_error()
+///     .and_then(io::Error::get_ref)
+///     .and_then(|source| source.downcast_ref::<FsError>())
+///     .expect("nested payload is the typed filesystem error");
+/// assert_eq!(FsErrorKind::Interrupted, typed.kind());
+/// assert_eq!(Some(FsEffectState::Applied), typed.effect_state());
+/// assert_eq!(FsOperation::Read, typed.operation());
+/// assert_eq!(Some("example-provider"), typed.provider());
+/// assert!(Error::source(typed).is_some());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct FileReader {
@@ -112,14 +160,12 @@ impl Input for FileReader {
     /// The number of bytes read, which may be shorter than the requested count.
     ///
     /// # Errors
-    /// Returns an I/O error from the wrapped input. A typed interruption whose
+    /// Returns an error from the wrapped input. A typed interruption whose
     /// effect is not unchanged, or whose error kind conflicts with the outer
-    /// interruption, is returned with outer `Other` while preserving its
-    /// original [`FsError`] as the direct source.
-    ///
-    /// # Panics
-    /// Panics only if an I/O error exposes an [`FsError`] source but no longer
-    /// provides that source when ownership is taken.
+    /// interruption, is returned with outer [`IoErrorKind::Other`]. The outer
+    /// error's direct payload is the original failed-call [`TransferError`];
+    /// its raw I/O error contains the original [`FsError`] and its source and
+    /// context. The returned transfer progress is the failed-call progress.
     ///
     /// # Safety
     /// `index..index + count` must be a valid range within `output`, and the
