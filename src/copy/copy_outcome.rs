@@ -521,7 +521,7 @@ mod tests {
             skipped.contract_violation(&file_skip)
         );
         assert_eq!(
-            CopyFailureState::PartiallyPublished,
+            CopyFailureState::Indeterminate,
             skipped.violation_failure_state(&file_skip)
         );
 
@@ -662,7 +662,7 @@ mod tests {
         assert!(!skipped_after_side_effect.unchanged());
         assert!(skipped_after_side_effect.contract_violation(&options).is_none());
         assert_eq!(
-            CopyFailureState::PartiallyPublished,
+            CopyFailureState::Indeterminate,
             skipped_after_side_effect.violation_failure_state(&options),
         );
     }
