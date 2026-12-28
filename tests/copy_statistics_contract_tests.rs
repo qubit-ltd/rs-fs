@@ -350,7 +350,7 @@ fn test_entry_budget_counts_skipped_and_completed_resources() {
 
     let failure = failure.expect_err("processed source entries exceed the requested budget");
     assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
-    assert_eq!(CopyFailureState::PartiallyPublished, failure.state());
+    assert_eq!(CopyFailureState::Indeterminate, failure.state());
     assert_eq!(stats, *failure.partial_stats());
     assert_eq!(1, calls.load_seq_cst());
 
@@ -720,7 +720,7 @@ mod asynchronous {
 
         let failure = result.expect_err("processed source entries exceed the requested budget");
         assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
-        assert_eq!(CopyFailureState::PartiallyPublished, failure.state());
+        assert_eq!(CopyFailureState::Indeterminate, failure.state());
         assert_eq!(stats, *failure.partial_stats());
         assert_eq!(1, calls.load_seq_cst());
     }
