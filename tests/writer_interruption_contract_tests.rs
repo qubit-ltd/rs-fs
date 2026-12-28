@@ -11,6 +11,7 @@ use std::error::Error;
 use std::io;
 use std::io::Cursor;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize as StdAtomicUsize;
 use std::sync::atomic::Ordering;
 
@@ -51,6 +52,7 @@ use qubit_fs::spi::SpiWriteFailure;
 use qubit_fs::spi::StatRequest;
 use qubit_fs::spi::StatResponse;
 use qubit_fs::write::WriteAbortOutcome;
+use qubit_fs::write::WriteFailureState;
 use qubit_fs::write::WriteOptions;
 use qubit_fs::write::WriterRecovery;
 use qubit_fs::write::WriterState;
@@ -74,6 +76,7 @@ struct Provider(
     TransferProgress,
     bool,
     Option<Arc<StdAtomicUsize>>,
+    Option<Arc<AccountingFixture>>,
 );
 struct Writer(
     Arc<AtomicUsize>,
@@ -85,7 +88,18 @@ struct Writer(
     TransferProgress,
     bool,
     Option<Arc<StdAtomicUsize>>,
+    Option<Arc<AccountingFixture>>,
 );
+
+struct AccountingFixture {
+    calls: StdAtomicUsize,
+    accepted: Mutex<Vec<u8>>,
+    progress: TransferProgress,
+    mirrored_progress: Option<TransferProgress>,
+    short_before_failure: bool,
+    accepted_on_failure: usize,
+    flushes: StdAtomicUsize,
+}
 
 fn properties() -> ProviderProperties {
     ProviderProperties::new(
@@ -125,7 +139,12 @@ impl FileSystemSpi for Provider {
     fn open_reader(&self, request: OpenReaderRequest<'_>) -> FsResult<OpenedReader> {
         let info = OpenedFileInfo::new(FileSystemId::new(ID)?, request.path().clone())
             .with_metadata(FileMetadata::new(FileKind::File).with_len(Some(7)));
-        Ok(OpenedReader::new(info, Box::new(Cursor::new(b"payload".to_vec()))))
+        let contents = if request.path().as_str() == "/source" {
+            b"xy".to_vec()
+        } else {
+            b"payload".to_vec()
+        };
+        Ok(OpenedReader::new(info, Box::new(Cursor::new(contents))))
     }
     fn open_writer(&self, request: OpenWriterRequest<'_>) -> FsResult<OpenedWriter> {
         let info = OpenedFileInfo::new(FileSystemId::new(ID)?, request.path().clone());
@@ -141,6 +160,7 @@ impl FileSystemSpi for Provider {
                 self.6,
                 self.7,
                 self.8.as_ref().map(Arc::clone),
+                self.9.as_ref().map(Arc::clone),
             )),
         ))
     }
@@ -149,6 +169,32 @@ impl FileSystemSpi for Provider {
 impl Output for Writer {
     type Item = u8;
     unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
+        if let Some(fixture) = &self.9 {
+            let call = fixture.calls.fetch_add(1, Ordering::SeqCst);
+            let accepted = if fixture.short_before_failure && call > 0 {
+                fixture.accepted_on_failure.min(count)
+            } else if fixture.short_before_failure {
+                1.min(count)
+            } else {
+                fixture.accepted_on_failure.min(count)
+            };
+            fixture
+                .accepted
+                .lock()
+                .unwrap()
+                .extend_from_slice(&input[index..index + accepted]);
+            if fixture.short_before_failure && call == 0 {
+                return Ok(accepted);
+            }
+            let cause = io::Error::from(io::ErrorKind::StorageFull);
+            let error = TransferError::from_io(cause, fixture.progress);
+            return Err(if let Some(mirrored) = fixture.mirrored_progress {
+                let branch = TransferError::from_io(io::Error::other("mirror failed"), mirrored);
+                TransferError::mirror(Some(error), Some(branch), fixture.progress, mirrored).unwrap()
+            } else {
+                error
+            });
+        }
         if self.0.seq_cst().fetch_add(1) == 0 {
             if let Some(source_calls) = &self.8 {
                 let cause = FsError::with_source(
@@ -193,6 +239,9 @@ impl Output for Writer {
         }
     }
     fn flush(&mut self) -> TransferResult<()> {
+        if let Some(fixture) = &self.9 {
+            fixture.flushes.fetch_add(1, Ordering::SeqCst);
+        }
         Ok(())
     }
 }
@@ -263,11 +312,44 @@ fn filesystem_with_source_cycle(
             progress,
             recovery_required,
             source_cycle,
+            None,
         ))
         .unwrap(),
         calls,
         commits,
     )
+}
+
+fn accounting_filesystem(
+    progress: TransferProgress,
+    mirrored_progress: Option<TransferProgress>,
+    short_before_failure: bool,
+    accepted_on_failure: usize,
+) -> (FileSystem, Arc<AccountingFixture>, Arc<AtomicUsize>) {
+    let fixture = Arc::new(AccountingFixture {
+        calls: StdAtomicUsize::new(0),
+        accepted: Mutex::new(Vec::new()),
+        progress,
+        mirrored_progress,
+        short_before_failure,
+        accepted_on_failure,
+        flushes: StdAtomicUsize::new(0),
+    });
+    let commits = Arc::new(AtomicUsize::new(0));
+    let filesystem = FileSystem::from_spi(Provider(
+        Arc::new(AtomicUsize::new(0)),
+        Arc::clone(&commits),
+        FsErrorKind::Io,
+        FsEffectState::Applied,
+        false,
+        false,
+        TransferProgress::Exact(0),
+        false,
+        None,
+        Some(Arc::clone(&fixture)),
+    ))
+    .unwrap();
+    (filesystem, fixture, commits)
 }
 
 #[test]
@@ -505,5 +587,113 @@ fn test_stream_copy_does_not_replay_interruption_with_progress_or_recovery() {
         if recovery_required {
             assert!(contains_recovery_required(transfer));
         }
+    }
+}
+
+#[test]
+fn test_write_all_records_confirmed_bytes_from_provider_failure_once() {
+    for (short_before_failure, expected, expected_calls) in [(false, 1, 1), (true, 2, 2)] {
+        let (filesystem, fixture, commits) =
+            accounting_filesystem(TransferProgress::Exact(1), None, short_before_failure, 1);
+        let failure = filesystem
+            .write_all(&Path::parse("/target").unwrap(), b"xy", WriteOptions::default())
+            .expect_err("provider failure is preserved");
+
+        assert_eq!(expected, failure.written_bytes());
+        assert_eq!(expected_calls, fixture.calls.load(Ordering::SeqCst));
+        assert_eq!(0, fixture.flushes.load(Ordering::SeqCst));
+        assert_eq!(0, commits.load_seq_cst());
+        assert_eq!(
+            if short_before_failure {
+                b"xy".as_slice()
+            } else {
+                b"x".as_slice()
+            },
+            fixture.accepted.lock().unwrap().as_slice(),
+        );
+        assert_eq!(WriteFailureState::Indeterminate, failure.state());
+        let transfer = failure
+            .error()
+            .source()
+            .and_then(|source| source.downcast_ref::<TransferError>())
+            .expect("original transfer failure remains the source");
+        assert_eq!(TransferProgress::Exact(expected as usize), transfer.progress());
+        assert_eq!(
+            Some(io::ErrorKind::StorageFull),
+            transfer.raw_io_error().map(io::Error::kind)
+        );
+        assert!(matches!(
+            failure.recovery(),
+            Some(WriterRecovery::Opened(writer)) if writer.state() == WriterState::Indeterminate
+        ));
+    }
+}
+
+#[test]
+fn test_stream_copy_records_provider_confirmed_bytes_and_failed_count() {
+    let (filesystem, fixture, commits) = accounting_filesystem(TransferProgress::Exact(1), None, false, 1);
+    let failure = filesystem
+        .copy(
+            &Path::parse("/source").unwrap(),
+            &Path::parse("/target").unwrap(),
+            CopyOptions::file(),
+        )
+        .expect_err("streaming write failure is preserved");
+
+    assert_eq!(1, failure.partial_stats().bytes);
+    assert_eq!(1, failure.partial_stats().failed);
+    assert_eq!(1, fixture.calls.load(Ordering::SeqCst));
+    assert_eq!(b"x", fixture.accepted.lock().unwrap().as_slice());
+    assert_eq!(0, fixture.flushes.load(Ordering::SeqCst));
+    assert_eq!(0, commits.load_seq_cst());
+    assert_eq!(CopyFailureState::Indeterminate, failure.state());
+    let transfer = failure
+        .error()
+        .source()
+        .and_then(|source| source.downcast_ref::<TransferError>())
+        .expect("original transfer failure remains the source");
+    assert_eq!(TransferProgress::Exact(1), transfer.progress());
+    assert_eq!(
+        Some(io::ErrorKind::StorageFull),
+        transfer.raw_io_error().map(io::Error::kind)
+    );
+    assert!(matches!(
+        failure.recovery(),
+        Some(WriterRecovery::Opened(writer)) if writer.state() == WriterState::Indeterminate
+    ));
+}
+
+#[test]
+fn test_provider_failure_progress_validates_primary_and_mirror_bounds() {
+    for (progress, mirrored, short_before_failure, accepted, expected, actual_accepted) in [
+        (TransferProgress::Exact(0), None, false, 0, 0, 0),
+        (TransferProgress::AtLeast(1), None, false, 1, 1, 1),
+        (TransferProgress::Exact(3), None, false, 0, 0, 0),
+        (TransferProgress::Exact(3), None, true, 0, 1, 1),
+        (
+            TransferProgress::Exact(1),
+            Some(TransferProgress::Exact(3)),
+            false,
+            1,
+            0,
+            1,
+        ),
+    ] {
+        let (filesystem, fixture, _) = accounting_filesystem(progress, mirrored, short_before_failure, accepted);
+        let failure = filesystem
+            .write_all(&Path::parse("/target").unwrap(), b"xy", WriteOptions::default())
+            .expect_err("provider failure is preserved");
+
+        assert_eq!(expected, failure.written_bytes());
+        assert_eq!(actual_accepted, fixture.accepted.lock().unwrap().len());
+        assert_eq!(0, fixture.flushes.load(Ordering::SeqCst));
+        assert_eq!(WriteFailureState::Indeterminate, failure.state());
+        assert!(
+            failure
+                .error()
+                .source()
+                .and_then(|source| source.downcast_ref::<TransferError>())
+                .is_some()
+        );
     }
 }
