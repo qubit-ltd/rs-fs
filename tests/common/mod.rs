@@ -12,4 +12,6 @@ pub(crate) mod internal;
 pub(crate) mod poll_support;
 
 #[allow(dead_code)]
+pub(crate) mod error_source;
+#[allow(dead_code)]
 pub(crate) mod random_access;

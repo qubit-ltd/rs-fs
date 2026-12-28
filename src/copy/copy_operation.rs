@@ -7,7 +7,6 @@
 // =============================================================================
 //! Synchronous copy operation implementation.
 
-use std::error::Error;
 use std::io::Error as IoError;
 use std::io::ErrorKind as IoErrorKind;
 
@@ -30,6 +29,8 @@ use super::internal::from_completed_stats;
 use crate::FileSystem;
 use crate::error::FsError;
 use crate::error::FsErrorKind;
+use crate::error::error_source::SourceScan;
+use crate::error::error_source::scan_sources;
 use crate::error::FsOperation;
 use crate::error::FsResult;
 use crate::error::OpenFailureStage;
@@ -64,42 +65,33 @@ fn retryable_write_interruption(error: &TransferError) -> bool {
     else {
         return false;
     };
-    if cause.kind() != IoErrorKind::Interrupted || has_recovery_required_cause(cause) {
+    if cause.kind() != IoErrorKind::Interrupted {
         return false;
     }
-    if let Some(fs_error) = cause.get_ref().and_then(|source| source.downcast_ref::<FsError>()) {
-        return fs_error.kind() == FsErrorKind::Interrupted
-            && fs_error.effect_state() == Some(crate::error::FsEffectState::Unchanged);
-    }
-    true
-}
-
-/// Detects a structured recovery requirement nested in an interruption.
-///
-/// # Parameters
-/// - `error`: Direct I/O cause whose source chain is inspected.
-///
-/// # Returns
-/// `true` when a nested transfer error requires stream reconciliation.
-fn has_recovery_required_cause(error: &IoError) -> bool {
-    let mut current = error.get_ref().map(|source| source as &(dyn Error + 'static));
-    while let Some(source) = current {
-        if source
-            .downcast_ref::<TransferError>()
-            .is_some_and(|transfer| matches!(transfer, TransferError::RecoveryRequired { .. }))
-        {
-            return true;
+    let mut recovery_required = false;
+    let mut typed_error = None;
+    let scan = scan_sources(error, |source| {
+        if source.downcast_ref::<TransferError>().is_some_and(|transfer| {
+            matches!(transfer, TransferError::RecoveryRequired { .. })
+        }) {
+            recovery_required = true;
         }
-        current = if let Some(io_error) = source.downcast_ref::<IoError>() {
-            io_error
-                .get_ref()
-                .map(|nested| nested as &(dyn Error + 'static))
-                .or_else(|| source.source())
-        } else {
-            source.source()
-        };
+        if typed_error.is_none() {
+            typed_error = source
+                .downcast_ref::<FsError>()
+                .map(|fs_error| (fs_error.kind(), fs_error.effect_state()));
+        }
+        None::<()>
+    });
+    if !matches!(scan, SourceScan::End) || recovery_required {
+        return false;
     }
-    false
+    match typed_error {
+        None => true,
+        Some((kind, effect)) => {
+            kind == FsErrorKind::Interrupted && effect == Some(crate::error::FsEffectState::Unchanged)
+        }
+    }
 }
 
 /// Executes one synchronous copy request and retains recovery state on failure.

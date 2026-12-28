@@ -19,6 +19,8 @@ use qubit_io::TransferError;
 use crate::error::FsEffectState;
 use crate::error::FsErrorKind;
 use crate::error::FsOperation;
+use crate::error::error_source::SourceScan;
+use crate::error::error_source::scan_sources;
 use crate::metadata::FileSystemCapability;
 use crate::path::Path;
 
@@ -168,6 +170,7 @@ impl FsError {
     /// A filesystem error retaining the transfer failure as its source.
     #[inline]
     pub(crate) fn from_transfer(error: TransferError, operation: FsOperation) -> Self {
+        let transfer_kind = Self::transfer_io_kind(&error);
         let source_error = Self::find_transfer_source(&error).map(|source| {
             (
                 source.kind,
@@ -180,7 +183,7 @@ impl FsError {
                 source.effect_state,
             )
         });
-        let kind = if error.kind() == io::ErrorKind::InvalidData {
+        let kind = if transfer_kind == Some(io::ErrorKind::InvalidData) {
             // qubit-io uses InvalidData for stream contract violations such as
             // forbidden WouldBlock and Interrupted results.
             if Self::is_direct_data_corruption(&error) {
@@ -191,7 +194,7 @@ impl FsError {
         } else if source_error.is_some() {
             source_error.as_ref().map_or(FsErrorKind::Io, |source| source.0)
         } else {
-            Self::kind_from_io(error.kind())
+            transfer_kind.map_or(FsErrorKind::Io, Self::kind_from_io)
         };
         let mut result = Self::with_source(kind, operation, "stream transfer failed", error);
         if let Some(source) = source_error {
@@ -238,26 +241,20 @@ impl FsError {
     /// # Returns
     /// The first embedded filesystem error, if one is present.
     fn find_transfer_source(error: &TransferError) -> Option<&Self> {
-        let mut current: Option<&(dyn Error + 'static)> = Some(error);
-        while let Some(cause) = current {
-            if let Some(source) = cause.downcast_ref::<Self>() {
-                return Some(source);
-            }
-            current = if let Some(transfer) = cause.downcast_ref::<TransferError>() {
-                transfer
-                    .raw_io_error()
-                    .map(|nested| nested as &(dyn Error + 'static))
-                    .or_else(|| cause.source())
-            } else if let Some(io_error) = cause.downcast_ref::<io::Error>() {
-                io_error
-                    .get_ref()
-                    .map(|nested| nested as &(dyn Error + 'static))
-                    .or_else(|| cause.source())
-            } else {
-                cause.source()
-            };
+        match scan_sources(error, |cause| cause.downcast_ref::<Self>()) {
+            SourceScan::Found(source) => Some(source),
+            SourceScan::End | SourceScan::BudgetExhausted => None,
         }
-        None
+    }
+
+    /// Finds the first I/O kind using the same bounded cause ordering.
+    fn transfer_io_kind(error: &TransferError) -> Option<io::ErrorKind> {
+        match scan_sources(error, |cause| {
+            cause.downcast_ref::<io::Error>().map(io::Error::kind)
+        }) {
+            SourceScan::Found(kind) => Some(kind),
+            SourceScan::End | SourceScan::BudgetExhausted => None,
+        }
     }
 
     /// Maps a standard I/O category to its filesystem category.

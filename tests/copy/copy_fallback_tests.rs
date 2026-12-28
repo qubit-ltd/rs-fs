@@ -12,6 +12,8 @@ use std::hint::black_box;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize as StdAtomicUsize;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use qubit_fs::FileSystem;
@@ -94,6 +96,8 @@ use qubit_io::TransferError;
 use qubit_io::TransferProgress;
 use qubit_io::TransferResult as IoResult;
 
+use crate::common::error_source::LoopSource;
+
 /// Selects the provider's response to the copy fast path.
 #[derive(Clone, Copy)]
 enum CopyResponse {
@@ -143,6 +147,7 @@ enum ReadInterruption {
     Progress(TransferProgress),
     RecoveryRequired,
     NestedRecoveryRequired,
+    Cyclic,
 }
 /// Records facade-to-provider calls and stream-fallback bytes.
 struct RecordingSpi {
@@ -156,6 +161,8 @@ struct RecordingSpi {
     bytes: Arc<Mutex<Vec<u8>>>,
     writer_options: Arc<Mutex<Vec<WriteOptions>>>,
     writer_durable: bool,
+    source_cycle: Option<Arc<StdAtomicUsize>>,
+    target_cycle: Option<Arc<StdAtomicUsize>>,
 }
 
 type RecordingHandles = (FileSystem, Arc<Mutex<Vec<&'static str>>>, Arc<Mutex<Vec<u8>>>);
@@ -187,6 +194,8 @@ fn recording_filesystem_with_range_limit(response: CopyResponse, maximum_read_ra
         bytes: Arc::clone(&bytes),
         writer_options: Arc::new(Mutex::new(Vec::new())),
         writer_durable: false,
+        source_cycle: None,
+        target_cycle: None,
     })
     .expect("recording facade should construct");
     (filesystem, calls, bytes)
@@ -229,6 +238,8 @@ fn recording_filesystem_with_options(
         bytes: Arc::clone(&bytes),
         writer_options: Arc::new(Mutex::new(Vec::new())),
         writer_durable: false,
+        source_cycle: None,
+        target_cycle: None,
     })
     .expect("recording facade should construct");
     (filesystem, calls, bytes)
@@ -249,6 +260,8 @@ fn recording_filesystem_with_source_length(response: CopyResponse, source_length
         bytes: Arc::clone(&bytes),
         writer_options: Arc::new(Mutex::new(Vec::new())),
         writer_durable: false,
+        source_cycle: None,
+        target_cycle: None,
     })
     .expect("recording facade should construct");
     (filesystem, calls, bytes)
@@ -268,6 +281,8 @@ fn recording_filesystem_with_source_kind(response: CopyResponse, source_kind: Fi
         bytes: Arc::clone(&bytes),
         writer_options: Arc::new(Mutex::new(Vec::new())),
         writer_durable: false,
+        source_cycle: None,
+        target_cycle: None,
     })
     .expect("recording facade should construct");
     (filesystem, calls, bytes)
@@ -287,9 +302,40 @@ fn recording_filesystem_with_writer_durability(durable: bool) -> (FileSystem, Ar
         bytes: Arc::new(Mutex::new(Vec::new())),
         writer_options: Arc::clone(&writer_options),
         writer_durable: durable,
+        source_cycle: None,
+        target_cycle: None,
     })
     .expect("recording facade should construct");
     (filesystem, writer_options)
+}
+
+fn recording_filesystem_with_source_cycle(
+    target_cycle: bool,
+) -> (RecordingHandles, Arc<StdAtomicUsize>) {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let bytes = Arc::new(Mutex::new(Vec::new()));
+    let source_calls = Arc::new(StdAtomicUsize::new(0));
+    let response = if target_cycle {
+        CopyResponse::Declined
+    } else {
+        CopyResponse::DeclinedReadInterruption(ReadInterruption::Cyclic)
+    };
+    let filesystem = FileSystem::from_spi(RecordingSpi {
+        response,
+        advertise_copy: true,
+        source_length: 5,
+        source_kind: FileKind::File,
+        maximum_read_range_bytes: None,
+        maximum_write_bytes: None,
+        calls: Arc::clone(&calls),
+        bytes: Arc::clone(&bytes),
+        writer_options: Arc::new(Mutex::new(Vec::new())),
+        writer_durable: false,
+        source_cycle: (!target_cycle).then(|| Arc::clone(&source_calls)),
+        target_cycle: target_cycle.then(|| Arc::clone(&source_calls)),
+    })
+    .expect("recording facade should construct");
+    ((filesystem, calls, bytes), source_calls)
 }
 /// Builds properties sufficient for native copy, stream fallback, and rename
 /// tests.
@@ -407,6 +453,7 @@ impl FileSystemSpi for RecordingSpi {
                 interruption,
                 interrupted: false,
                 sent_data: false,
+                source_cycle: self.source_cycle.as_ref().map(Arc::clone),
             }),
             _ => Box::new(Cursor::new(b"bytes".to_vec())),
         };
@@ -447,6 +494,8 @@ impl FileSystemSpi for RecordingSpi {
             info(&opened_path),
             Box::new(RecordingWriter {
                 bytes: Arc::clone(&self.bytes),
+                calls: Arc::clone(&self.calls),
+                target_cycle: self.target_cycle.as_ref().map(Arc::clone),
                 fail_flush: matches!(self.response, CopyResponse::DeclinedFlushFailure),
                 fail_write: matches!(self.response, CopyResponse::DeclinedWriteFailure),
                 commit_failure_state: match self.response {
@@ -672,6 +721,8 @@ fn unused() -> FsError {
 /// Captures fallback bytes through the writer SPI.
 struct RecordingWriter {
     bytes: Arc<Mutex<Vec<u8>>>,
+    calls: Arc<Mutex<Vec<&'static str>>>,
+    target_cycle: Option<Arc<StdAtomicUsize>>,
     fail_flush: bool,
     fail_write: bool,
     commit_failure_state: Option<WriteFailureState>,
@@ -692,6 +743,7 @@ struct InterruptedThenDataReader {
     interruption: ReadInterruption,
     interrupted: bool,
     sent_data: bool,
+    source_cycle: Option<Arc<StdAtomicUsize>>,
 }
 
 impl Input for FailingReader {
@@ -719,6 +771,16 @@ impl Input for InterruptedThenDataReader {
                         progress,
                     ));
                 }
+                ReadInterruption::Cyclic => TransferError::from_io(
+                    std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        LoopSource::new(
+                            Arc::clone(self.source_cycle.as_ref().expect("cycle counter is configured")),
+                            256,
+                        ),
+                    ),
+                    TransferProgress::Exact(0),
+                ),
                 ReadInterruption::RecoveryRequired | ReadInterruption::NestedRecoveryRequired => {
                     let cause = TransferError::from_io(
                         std::io::Error::from(std::io::ErrorKind::Interrupted),
@@ -750,6 +812,16 @@ impl Input for InterruptedThenDataReader {
 impl Output for RecordingWriter {
     type Item = u8;
     unsafe fn write_unchecked(&mut self, buffer: &[u8], _: usize, count: usize) -> IoResult<usize> {
+        if let Some(source_calls) = &self.target_cycle {
+            self.calls.lock().expect("calls lock should succeed").push("write");
+            return Err(TransferError::from_io(
+                std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    LoopSource::new(Arc::clone(source_calls), 256),
+                ),
+                TransferProgress::Exact(0),
+            ));
+        }
         if self.fail_write {
             return Err(TransferError::from_io(
                 std::io::Error::other("injected write failure"),
@@ -776,6 +848,9 @@ impl Output for RecordingWriter {
 /// Publishes recording-writer data without additional effects.
 impl FileWriterSpi for RecordingWriter {
     fn commit(&mut self) -> Result<WriteOutcome, SpiWriteFailure> {
+        if self.target_cycle.is_some() {
+            self.calls.lock().expect("calls lock should succeed").push("commit");
+        }
         if let Some(state) = self.commit_failure_state {
             let error = if self.commit_failure_error == FsErrorKind::AlreadyExists {
                 FsError::with_source(
@@ -1344,8 +1419,43 @@ fn test_copy_does_not_replay_source_interruptions_with_progress_or_recovery() {
                     .and_then(|source| source.downcast_ref::<TransferError>())
                     .is_some_and(|nested| matches!(nested, TransferError::RecoveryRequired { .. }))
             ),
+            ReadInterruption::Cyclic => panic!("cyclic source fixture has a dedicated bounded-traversal test"),
         }
     }
+}
+
+#[test]
+fn test_stream_copy_cycle_sources_stop_at_both_stream_boundaries() {
+    let ((filesystem, calls, bytes), source_calls) = recording_filesystem_with_source_cycle(false);
+    let failure = filesystem
+        .copy(&path("/source"), &path("/target"), CopyOptions::file())
+        .expect_err("a cyclic source error cannot prove replay safety");
+    assert_eq!(CopyFailureState::Indeterminate, failure.state());
+    assert_eq!(FsErrorKind::Interrupted, failure.error().kind());
+    assert_eq!(1, calls.lock().expect("calls lock should succeed").iter().filter(|&&call| call == "read").count());
+    assert!(bytes.lock().expect("bytes lock should succeed").is_empty());
+    assert!(failure
+        .error()
+        .source()
+        .is_some_and(|source| source.is::<TransferError>()));
+    let inspected = source_calls.load(Ordering::SeqCst);
+    assert!(inspected > 0 && inspected <= 256, "source calls stay within fixture guardrail");
+
+    let ((filesystem, calls, bytes), target_calls) = recording_filesystem_with_source_cycle(true);
+    let failure = filesystem
+        .copy(&path("/source"), &path("/target"), CopyOptions::file())
+        .expect_err("a cyclic target error cannot prove replay safety");
+    assert_eq!(CopyFailureState::Indeterminate, failure.state());
+    assert!(bytes.lock().expect("bytes lock should succeed").is_empty());
+    let calls = calls.lock().expect("calls lock should succeed");
+    assert_eq!(1, calls.iter().filter(|&&call| call == "write").count());
+    assert!(!calls.contains(&"commit"));
+    assert!(failure
+        .error()
+        .source()
+        .is_some_and(|source| source.is::<TransferError>()));
+    let inspected = target_calls.load(Ordering::SeqCst);
+    assert!(inspected > 0 && inspected <= 256, "source calls stay within fixture guardrail");
 }
 
 #[test]

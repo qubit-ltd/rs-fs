@@ -7,6 +7,7 @@
 // =============================================================================
 //! Error types used by filesystem abstractions.
 
+pub(crate) mod error_source;
 mod fs_effect_state;
 mod fs_error;
 mod fs_error_kind;

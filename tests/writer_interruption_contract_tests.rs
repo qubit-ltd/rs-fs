@@ -11,6 +11,8 @@ use std::error::Error;
 use std::io;
 use std::io::Cursor;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize as StdAtomicUsize;
+use std::sync::atomic::Ordering;
 
 use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FileSystem;
@@ -57,6 +59,9 @@ use qubit_io::TransferError;
 use qubit_io::TransferProgress;
 use qubit_io::TransferResult;
 
+mod common;
+use common::error_source::LoopSource;
+
 const ID: &str = "writer-interruption";
 
 struct Provider(
@@ -68,6 +73,7 @@ struct Provider(
     bool,
     TransferProgress,
     bool,
+    Option<Arc<StdAtomicUsize>>,
 );
 struct Writer(
     Arc<AtomicUsize>,
@@ -78,6 +84,7 @@ struct Writer(
     bool,
     TransferProgress,
     bool,
+    Option<Arc<StdAtomicUsize>>,
 );
 
 fn properties() -> ProviderProperties {
@@ -133,6 +140,7 @@ impl FileSystemSpi for Provider {
                 self.5,
                 self.6,
                 self.7,
+                self.8.as_ref().map(Arc::clone),
             )),
         ))
     }
@@ -142,6 +150,17 @@ impl Output for Writer {
     type Item = u8;
     unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
         if self.0.seq_cst().fetch_add(1) == 0 {
+            if let Some(source_calls) = &self.8 {
+                let cause = FsError::with_source(
+                    FsErrorKind::Interrupted,
+                    FsOperation::Write,
+                    "cyclic interruption fixture",
+                    LoopSource::new(Arc::clone(source_calls), 256),
+                )
+                .with_effect_state(FsEffectState::Unchanged)
+                .into_io_error();
+                return Err(TransferError::from_io(cause, TransferProgress::Exact(0)));
+            }
             if self.7 {
                 let cause =
                     TransferError::from_io(io::Error::from(io::ErrorKind::Interrupted), TransferProgress::Exact(0));
@@ -219,6 +238,18 @@ fn filesystem_with_progress(
     progress: TransferProgress,
     recovery_required: bool,
 ) -> (FileSystem, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    filesystem_with_source_cycle(kind, effect, ordinary, omit_effect, progress, recovery_required, None)
+}
+
+fn filesystem_with_source_cycle(
+    kind: FsErrorKind,
+    effect: FsEffectState,
+    ordinary: bool,
+    omit_effect: bool,
+    progress: TransferProgress,
+    recovery_required: bool,
+    source_cycle: Option<Arc<StdAtomicUsize>>,
+) -> (FileSystem, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let commits = Arc::new(AtomicUsize::new(0));
     (
@@ -231,11 +262,36 @@ fn filesystem_with_progress(
             omit_effect,
             progress,
             recovery_required,
+            source_cycle,
         ))
         .unwrap(),
         calls,
         commits,
     )
+}
+
+#[test]
+fn test_write_fully_stops_on_cyclic_source_without_commit() {
+    let source_calls = Arc::new(StdAtomicUsize::new(0));
+    let (fs, calls, commits) = filesystem_with_source_cycle(
+        FsErrorKind::Interrupted,
+        FsEffectState::Unchanged,
+        false,
+        false,
+        TransferProgress::Exact(0),
+        false,
+        Some(Arc::clone(&source_calls)),
+    );
+    let mut writer = fs
+        .open_writer(&Path::parse("/target").unwrap(), WriteOptions::default())
+        .unwrap();
+    let error = writer.write_fully(b"payload").expect_err("cycle denies write replay");
+    assert_eq!(1, calls.load_seq_cst());
+    assert_eq!(0, commits.load_seq_cst());
+    assert_eq!(WriterState::Indeterminate, writer.state());
+    assert!(error.raw_io_error().is_some(), "the original transfer failure remains inspectable");
+    let inspected = source_calls.load(Ordering::SeqCst);
+    assert!(inspected > 0 && inspected <= 256, "source calls stay within fixture guardrail");
 }
 
 fn contains_recovery_required(error: &(dyn Error + 'static)) -> bool {

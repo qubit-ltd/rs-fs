@@ -12,6 +12,8 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize as StdAtomicUsize;
+use std::sync::atomic::Ordering;
 
 use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_fs::FileSystem;
@@ -43,6 +45,10 @@ use qubit_fs::spi::StatResponse;
 use qubit_io::TransferError;
 use qubit_io::TransferProgress;
 use qubit_io::TransferResult;
+
+mod common;
+use common::error_source::LoopSource;
+use common::error_source::finite_chain;
 
 fn fs_error_source(error: &TransferError) -> &FsError {
     let mut current: Option<&(dyn Error + 'static)> = Some(error);
@@ -112,6 +118,11 @@ enum Step {
     TypedInterrupted(TypedEffect),
     TypedInterruptedKindMismatch,
     TypedInterruptedFromCustomProvider,
+    CyclicInterrupted(Arc<StdAtomicUsize>),
+    DeepInterrupted {
+        depth: usize,
+        source_calls: Arc<StdAtomicUsize>,
+    },
     OrdinaryError,
     Eof,
 }
@@ -225,6 +236,24 @@ impl Input for ScriptReader {
                         .with_path(Path::parse(REQUEST_PATH).expect("script path"))
                         .with_effect_state(FsEffectState::Applied)
                         .into_io_error(),
+                        TransferProgress::Exact(0),
+                    ));
+                }
+                Step::CyclicInterrupted(source_calls) => {
+                    return Err(TransferError::from_io(
+                        io::Error::new(
+                            io::ErrorKind::Interrupted,
+                            LoopSource::new(Arc::clone(&source_calls), 256),
+                        ),
+                        TransferProgress::Exact(0),
+                    ));
+                }
+                Step::DeepInterrupted { depth, source_calls } => {
+                    let typed = FsError::new(FsErrorKind::Interrupted, FsOperation::Read, "deep interruption")
+                        .with_effect_state(FsEffectState::Unchanged);
+                    let cause = finite_chain(depth, Box::new(typed), Arc::clone(&source_calls));
+                    return Err(TransferError::from_io(
+                        io::Error::new(io::ErrorKind::Interrupted, cause),
                         TransferProgress::Exact(0),
                     ));
                 }
@@ -371,6 +400,56 @@ fn test_read_all_retries_safe_interruption_without_repeating_bytes() {
         b"abcd",
         4,
     );
+}
+
+#[test]
+fn test_read_all_stops_on_cyclic_or_budget_exhausted_sources() {
+    let source_calls = Arc::new(StdAtomicUsize::new(0));
+    let (filesystem, reads) = filesystem([Step::CyclicInterrupted(Arc::clone(&source_calls)), Step::Eof]);
+    let error = filesystem
+        .read_all(&Path::parse(REQUEST_PATH).expect("path"), ReadOptions::default(), 128)
+        .expect_err("a cyclic source cannot prove retry safety");
+    assert_eq!(FsErrorKind::Interrupted, error.kind());
+    assert_eq!(1, reads.load_seq_cst(), "the input is not replayed");
+    assert!(Error::source(&error).is_some_and(|source| source.is::<TransferError>()));
+    let inspected = source_calls.load(Ordering::SeqCst);
+    assert!(inspected > 0 && inspected <= 256, "source calls stay within fixture guardrail");
+}
+
+#[test]
+fn test_read_all_distinguishes_exact_source_budget_from_exhaustion() {
+    let at_limit_calls = Arc::new(StdAtomicUsize::new(0));
+    let (at_limit_filesystem, at_limit_reads) = filesystem([
+        Step::DeepInterrupted {
+            depth: 61,
+            source_calls: Arc::clone(&at_limit_calls),
+        },
+        Step::Data(b"ok"),
+        Step::Eof,
+    ]);
+    let bytes = at_limit_filesystem
+        .read_all(&Path::parse(REQUEST_PATH).expect("path"), ReadOptions::default(), 128)
+        .expect("a complete chain ending at the budget remains eligible");
+    assert_eq!(b"ok", bytes.as_slice());
+    assert_eq!(3, at_limit_reads.load_seq_cst());
+    assert_eq!(at_limit_calls.load(Ordering::SeqCst), 61);
+
+    let over_limit_calls = Arc::new(StdAtomicUsize::new(0));
+    let (over_limit_filesystem, over_limit_reads) = filesystem([
+        Step::DeepInterrupted {
+            depth: 62,
+            source_calls: Arc::clone(&over_limit_calls),
+        },
+        Step::Data(b"must not be read"),
+        Step::Eof,
+    ]);
+    let error = over_limit_filesystem
+        .read_all(&Path::parse(REQUEST_PATH).expect("path"), ReadOptions::default(), 128)
+        .expect_err("a source beyond the budget cannot prove retry safety");
+    assert_eq!(FsErrorKind::Interrupted, error.kind());
+    assert_eq!(1, over_limit_reads.load_seq_cst());
+    assert_eq!(over_limit_calls.load(Ordering::SeqCst), 124);
+    assert!(Error::source(&error).is_some_and(|source| source.is::<TransferError>()));
 }
 
 fn assert_unsafe_typed_stops(effect: FsEffectState) {
