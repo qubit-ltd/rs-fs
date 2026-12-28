@@ -209,8 +209,8 @@ impl FsError {
         result
     }
 
-    /// Identifies a provider-confirmed corruption carried by a valid direct
-    /// zero-progress transfer error.
+    /// Identifies a provider-confirmed corruption carried by a direct transfer
+    /// error with exact progress.
     ///
     /// # Parameters
     /// - `error`: Transfer failure to inspect before applying the generic
@@ -218,13 +218,13 @@ impl FsError {
     ///
     /// # Returns
     /// `true` only when the direct I/O payload is a typed data-corruption error
-    /// with exactly zero confirmed progress.
+    /// with exact confirmed progress.
     fn is_direct_data_corruption(error: &TransferError) -> bool {
         matches!(
             error,
             TransferError::Io {
                 cause,
-                progress: qubit_io::TransferProgress::Exact(0),
+                progress: qubit_io::TransferProgress::Exact(_),
             } if cause.kind() == io::ErrorKind::InvalidData
                 && cause
                     .get_ref()

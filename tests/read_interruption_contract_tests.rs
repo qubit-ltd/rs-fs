@@ -115,6 +115,7 @@ enum Step {
     InterruptedProgress(TransferProgress),
     RecoveryRequired { nested: bool },
     DataCorruption,
+    DataCorruptionAfterPrefix,
     TypedInterrupted(TypedEffect),
     TypedInterruptedKindMismatch,
     TypedInterruptedFromCustomProvider,
@@ -185,6 +186,20 @@ impl Input for ScriptReader {
                         .with_provider(PROVIDER_ID)
                         .into_io_error(),
                         TransferProgress::Exact(0),
+                    ));
+                }
+                Step::DataCorruptionAfterPrefix => {
+                    return Err(TransferError::from_io(
+                        FsError::with_source(
+                            FsErrorKind::DataCorruption,
+                            FsOperation::Read,
+                            "provider confirmed corrupt data after progress",
+                            SourceMarker,
+                        )
+                        .with_path(Path::parse(REQUEST_PATH).expect("script path"))
+                        .with_provider(PROVIDER_ID)
+                        .into_io_error(),
+                        TransferProgress::Exact(1),
                     ));
                 }
                 Step::TypedInterrupted(effect) => {
@@ -703,6 +718,27 @@ fn test_aggregate_reads_preserve_direct_typed_data_corruption() {
         assert!(source_contains::<SourceMarker>(&error));
         assert_eq!(1, calls.load_seq_cst());
     }
+}
+
+#[test]
+fn test_aggregate_read_preserves_typed_corruption_after_confirmed_prefix() {
+    let (fs, calls) = filesystem([Step::Data(b"a"), Step::DataCorruptionAfterPrefix]);
+    let path = Path::parse(REQUEST_PATH).expect("path");
+    let error = fs
+        .read_all(&path, ReadOptions::default(), 2)
+        .expect_err("typed corruption follows one confirmed byte");
+
+    assert_eq!(FsErrorKind::DataCorruption, error.kind());
+    assert_eq!(FsOperation::Read, error.operation());
+    assert_eq!(Some(&path), error.path());
+    assert_eq!(Some(PROVIDER_ID), error.provider());
+    assert!(source_contains::<SourceMarker>(&error));
+    let transfer = error
+        .source()
+        .and_then(|source| source.downcast_ref::<TransferError>())
+        .expect("transfer error remains the direct source");
+    assert_eq!(TransferProgress::Exact(1), transfer.progress());
+    assert_eq!(2, calls.load_seq_cst());
 }
 
 #[test]

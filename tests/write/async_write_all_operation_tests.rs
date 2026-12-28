@@ -8,18 +8,55 @@
 //! Owning write publication facts observed through the public facade.
 
 use std::error::Error;
+use std::fmt;
+use std::io;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::task::Context;
+use std::task::Poll;
 
+use qubit_fs::AsyncFileSystem;
+use qubit_fs::FsError;
+use qubit_fs::FsResult;
 use qubit_fs::Path;
 use qubit_fs::error::FsEffectState;
 use qubit_fs::error::FsErrorKind;
+use qubit_fs::error::FsOperation;
+use qubit_fs::metadata::AchievedAtomicity;
+use qubit_fs::metadata::FileSystemCapabilities;
+use qubit_fs::metadata::FileSystemCapability;
+use qubit_fs::metadata::FileSystemId;
+use qubit_fs::metadata::FileSystemInfo;
+use qubit_fs::metadata::FileSystemLimits;
+use qubit_fs::metadata::OpenedFileInfo;
+use qubit_fs::metadata::PublicationMethod;
+use qubit_fs::metadata::SymlinkPolicy;
+use qubit_fs::metadata::WriteOutcome;
+use qubit_fs::path::PathConstraints;
+use qubit_fs::path::PathSemantics;
+use qubit_fs::spi::AsyncFileSystemSpi;
+use qubit_fs::spi::AsyncFileWriteSession;
+use qubit_fs::spi::OpenWriterRequest;
+use qubit_fs::spi::OpenedAsyncWriter;
+use qubit_fs::spi::ProviderOperation;
+use qubit_fs::spi::ProviderOperations;
+use qubit_fs::spi::ProviderProperties;
+use qubit_fs::spi::SpiFuture;
+use qubit_fs::spi::StatRequest;
+use qubit_fs::spi::StatResponse;
 use qubit_fs::write::AsyncWriteAllOperationState;
 use qubit_fs::write::AsyncWriterRecovery;
 use qubit_fs::write::WriteAbortOutcome;
 use qubit_fs::write::WriteDisposition;
+use qubit_fs::write::WriteFailure;
 use qubit_fs::write::WriteFailureState;
 use qubit_fs::write::WriteOptions;
 use qubit_fs::write::WriterState;
+use qubit_io::AsyncOutput;
 use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult;
 
 use crate::async_recording_spi::AsyncCopyStage;
 use crate::async_recording_spi::AsyncRecordingConfig;
@@ -555,4 +592,227 @@ fn test_debug_omits_payload_and_consumed_failure_does_not_release_recovery() {
             .abort_async(),
     )
     .unwrap();
+}
+
+#[derive(Clone, Copy)]
+enum WriteErrorCase {
+    TypedCorruption(TransferProgress),
+    OrdinaryInvalidData,
+}
+
+struct WriteProbe {
+    accepted: Vec<u8>,
+    commits: usize,
+}
+
+struct TypedErrorProvider {
+    error_case: WriteErrorCase,
+    probe: Arc<Mutex<WriteProbe>>,
+}
+
+struct TypedErrorWriter {
+    error_case: WriteErrorCase,
+    probe: Arc<Mutex<WriteProbe>>,
+    accepted_once: bool,
+}
+
+#[derive(Debug)]
+struct ProviderMarker;
+
+impl fmt::Display for ProviderMarker {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("typed write provider marker")
+    }
+}
+
+impl Error for ProviderMarker {}
+
+fn source_contains_provider_marker(error: &(dyn Error + 'static)) -> bool {
+    let mut current = Some(error);
+    while let Some(source) = current {
+        if source.is::<ProviderMarker>() {
+            return true;
+        }
+        current = source.source();
+    }
+    false
+}
+
+impl AsyncOutput for TypedErrorWriter {
+    type Item = u8;
+
+    unsafe fn poll_write_unchecked(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        bytes: &[u8],
+        index: usize,
+        count: usize,
+    ) -> Poll<TransferResult<usize>> {
+        let this = self.get_mut();
+        if !this.accepted_once {
+            this.accepted_once = true;
+            this.probe
+                .lock()
+                .expect("write probe lock should succeed")
+                .accepted
+                .push(bytes[index]);
+            return Poll::Ready(Ok(count.min(1)));
+        }
+
+        let (cause, progress) = match this.error_case {
+            WriteErrorCase::TypedCorruption(progress) => (
+                FsError::with_source(
+                    FsErrorKind::DataCorruption,
+                    FsOperation::Write,
+                    "provider confirmed corrupt write data",
+                    ProviderMarker,
+                )
+                .into_io_error(),
+                progress,
+            ),
+            WriteErrorCase::OrdinaryInvalidData => (
+                io::Error::new(io::ErrorKind::InvalidData, ProviderMarker),
+                TransferProgress::Exact(0),
+            ),
+        };
+        Poll::Ready(Err(qubit_io::TransferError::from_io(cause, progress)))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<TransferResult<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncFileWriteSession for TypedErrorWriter {
+    fn commit_async<'a>(self: Pin<&'a mut Self>) -> SpiFuture<'a, Result<WriteOutcome, WriteFailure>> {
+        self.get_mut()
+            .probe
+            .lock()
+            .expect("write probe lock should succeed")
+            .commits += 1;
+        Box::pin(async { Ok(WriteOutcome::new(AchievedAtomicity::Atomic, PublicationMethod::Direct)) })
+    }
+
+    fn abort_async<'a>(self: Pin<&'a mut Self>) -> SpiFuture<'a, FsResult<WriteAbortOutcome>> {
+        Box::pin(async { Ok(WriteAbortOutcome::NotPublished) })
+    }
+}
+
+impl AsyncFileSystemSpi for TypedErrorProvider {
+    fn properties(&self) -> ProviderProperties {
+        ProviderProperties::new(
+            FileSystemInfo::new(
+                FileSystemId::new("typed-error").expect("valid provider id"),
+                "typed-error",
+                PathSemantics::Hierarchical,
+            ),
+            ProviderOperations::new()
+                .with(ProviderOperation::Stat)
+                .with(ProviderOperation::OpenWriter),
+            FileSystemCapabilities::new().with_conditional(FileSystemCapability::Write),
+            FileSystemLimits::unknown(),
+            PathConstraints::absolute(),
+            SymlinkPolicy::Reject,
+        )
+        .expect("valid provider properties")
+    }
+
+    fn stat<'a>(&'a self, _: StatRequest<'a>) -> SpiFuture<'a, FsResult<StatResponse>> {
+        Box::pin(async { unreachable!("write test does not stat") })
+    }
+
+    fn open_writer<'a>(&'a self, request: OpenWriterRequest<'a>) -> SpiFuture<'a, FsResult<OpenedAsyncWriter>> {
+        let info = OpenedFileInfo::new(
+            FileSystemId::new("typed-error").expect("valid provider id"),
+            request.path().clone(),
+        );
+        let writer = TypedErrorWriter {
+            error_case: self.error_case,
+            probe: Arc::clone(&self.probe),
+            accepted_once: false,
+        };
+        Box::pin(async move { Ok(OpenedAsyncWriter::new(info, Box::new(writer))) })
+    }
+}
+
+fn typed_error_file_system(error_case: WriteErrorCase) -> (AsyncFileSystem, Arc<Mutex<WriteProbe>>) {
+    let probe = Arc::new(Mutex::new(WriteProbe {
+        accepted: Vec::new(),
+        commits: 0,
+    }));
+    let filesystem = AsyncFileSystem::from_spi(TypedErrorProvider {
+        error_case,
+        probe: Arc::clone(&probe),
+    })
+    .expect("provider is valid");
+    (filesystem, probe)
+}
+
+#[test]
+fn test_async_write_all_classifies_direct_typed_corruption_after_confirmed_prefix() {
+    for (error_case, expected_kind, expected_progress) in [
+        (
+            WriteErrorCase::TypedCorruption(TransferProgress::Exact(0)),
+            FsErrorKind::DataCorruption,
+            TransferProgress::Exact(1),
+        ),
+        (
+            WriteErrorCase::OrdinaryInvalidData,
+            FsErrorKind::Io,
+            TransferProgress::Exact(1),
+        ),
+        (
+            WriteErrorCase::TypedCorruption(TransferProgress::Exact(1)),
+            FsErrorKind::Io,
+            TransferProgress::AtLeast(1),
+        ),
+        (
+            WriteErrorCase::TypedCorruption(TransferProgress::AtLeast(0)),
+            FsErrorKind::Io,
+            TransferProgress::AtLeast(1),
+        ),
+    ] {
+        let (filesystem, probe) = typed_error_file_system(error_case);
+        let path = Path::parse("/target").expect("valid target");
+        let mut operation = filesystem
+            .begin_write_all(
+                path.clone(),
+                b"data".to_vec(),
+                WriteOptions::default(),
+            )
+            .expect("preflight succeeds");
+        let failure = ready(operation.execute()).expect_err("second provider poll fails");
+
+        assert_eq!(expected_kind, failure.error().kind());
+        assert_eq!(FsOperation::Write, failure.error().operation());
+        assert_eq!(Some(&path), failure.error().path());
+        assert_eq!(Some("typed-error"), failure.error().provider());
+        assert_eq!(1, failure.written_bytes());
+        assert_eq!(1, operation.written_bytes());
+        assert!(operation.has_recovery());
+        assert_eq!(WriteFailureState::Indeterminate, failure.state());
+        assert_eq!(
+            WriterState::Indeterminate,
+            match operation.recovery().expect("provider writer remains owned") {
+                AsyncWriterRecovery::Opened(writer) => writer.state(),
+                AsyncWriterRecovery::Rejected(_) => panic!("fixture returns a validated writer"),
+            }
+        );
+        assert_eq!(
+            AsyncWriteAllOperationState::Failed(failure.state()),
+            operation.state()
+        );
+        assert_eq!(b"d", probe.lock().expect("probe lock should succeed").accepted.as_slice());
+        assert_eq!(0, probe.lock().expect("probe lock should succeed").commits);
+        let transfer = failure
+            .error()
+            .source()
+            .and_then(|source| source.downcast_ref::<TransferError>())
+            .expect("transfer error remains in the source chain");
+        assert_eq!(expected_progress, transfer.progress());
+        assert!(transfer
+            .raw_io_error()
+            .and_then(io::Error::get_ref)
+            .is_some_and(|source| source_contains_provider_marker(source)));
+    }
 }
