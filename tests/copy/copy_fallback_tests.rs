@@ -7,6 +7,7 @@
 // =============================================================================
 //! Recording-provider coverage for copy dispatch and fallback.
 
+use std::error::Error as _;
 use std::hint::black_box;
 use std::io::Cursor;
 use std::sync::Arc;
@@ -94,6 +95,7 @@ use qubit_io::TransferProgress;
 use qubit_io::TransferResult as IoResult;
 
 /// Selects the provider's response to the copy fast path.
+#[derive(Clone, Copy)]
 enum CopyResponse {
     Completed,
     CompletedAtomicDowngrade,
@@ -120,6 +122,7 @@ enum CopyResponse {
     DeclinedUnsupportedSourceKind,
     DeclinedReaderFailure,
     DeclinedReadFailure,
+    DeclinedReadInterruption(ReadInterruption),
     DeclinedWriterAlreadyExists,
     DeclinedWriterFailure,
     DeclinedWriterInvalidIdentity,
@@ -130,6 +133,13 @@ enum CopyResponse {
     DeclinedCommitIndeterminate,
     DeclinedCommitAbortPublished,
     DeclinedCommitAbortIndeterminate,
+}
+
+#[derive(Clone, Copy)]
+enum ReadInterruption {
+    Progress(TransferProgress),
+    RecoveryRequired,
+    NestedRecoveryRequired,
 }
 /// Records facade-to-provider calls and stream-fallback bytes.
 struct RecordingSpi {
@@ -387,10 +397,15 @@ impl FileSystemSpi for RecordingSpi {
                 "injected reader failure",
             ));
         }
-        let reader: Box<dyn ByteInput + Send> = if matches!(self.response, CopyResponse::DeclinedReadFailure) {
-            Box::new(FailingReader)
-        } else {
-            Box::new(Cursor::new(b"bytes".to_vec()))
+        let reader: Box<dyn ByteInput + Send> = match self.response {
+            CopyResponse::DeclinedReadFailure => Box::new(FailingReader),
+            CopyResponse::DeclinedReadInterruption(interruption) => Box::new(InterruptedThenDataReader {
+                calls: Arc::clone(&self.calls),
+                interruption,
+                interrupted: false,
+                sent_data: false,
+            }),
+            _ => Box::new(Cursor::new(b"bytes".to_vec())),
         };
         Ok(OpenedReader::new(
             reader_info(request.path(), self.source_kind.clone()),
@@ -591,6 +606,7 @@ impl FileSystemSpi for RecordingSpi {
             | CopyResponse::DeclinedUnsupportedSourceKind
             | CopyResponse::DeclinedReaderFailure
             | CopyResponse::DeclinedReadFailure
+            | CopyResponse::DeclinedReadInterruption(_)
             | CopyResponse::DeclinedWriterAlreadyExists
             | CopyResponse::DeclinedWriterFailure
             | CopyResponse::DeclinedWriterInvalidIdentity
@@ -651,6 +667,14 @@ struct RecordingWriter {
 /// has been opened.
 struct FailingReader;
 
+/// Reports one unsafe interruption, then exposes two bytes if retried.
+struct InterruptedThenDataReader {
+    calls: Arc<Mutex<Vec<&'static str>>>,
+    interruption: ReadInterruption,
+    interrupted: bool,
+    sent_data: bool,
+}
+
 impl Input for FailingReader {
     type Item = u8;
 
@@ -659,6 +683,48 @@ impl Input for FailingReader {
             std::io::Error::other("injected read failure"),
             TransferProgress::Exact(0),
         ))
+    }
+}
+
+impl Input for InterruptedThenDataReader {
+    type Item = u8;
+
+    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> IoResult<usize> {
+        self.calls.lock().expect("calls lock should succeed").push("read");
+        if !self.interrupted {
+            self.interrupted = true;
+            let error = match self.interruption {
+                ReadInterruption::Progress(progress) => {
+                    return Err(TransferError::from_io(
+                        std::io::Error::from(std::io::ErrorKind::Interrupted),
+                        progress,
+                    ));
+                }
+                ReadInterruption::RecoveryRequired | ReadInterruption::NestedRecoveryRequired => {
+                    let cause = TransferError::from_io(
+                        std::io::Error::from(std::io::ErrorKind::Interrupted),
+                        TransferProgress::Exact(0),
+                    );
+                    let recovery = TransferError::recovery_required(Arc::new(cause));
+                    if matches!(self.interruption, ReadInterruption::NestedRecoveryRequired) {
+                        TransferError::from_io(
+                            std::io::Error::new(std::io::ErrorKind::Interrupted, recovery),
+                            TransferProgress::Exact(0),
+                        )
+                    } else {
+                        recovery
+                    }
+                }
+            };
+            return Err(error);
+        }
+        if self.sent_data {
+            return Ok(0);
+        }
+        self.sent_data = true;
+        let written = count.min(2);
+        output[index..index + written].copy_from_slice(&b"ab"[..written]);
+        Ok(written)
     }
 }
 /// Implements byte output for the recording writer.
@@ -1111,6 +1177,50 @@ fn test_copy_declined_preserves_stream_and_writer_recovery_states() {
             assert!(matches!(failure.recovery(), Some(WriterRecovery::Rejected(_))));
         } else {
             assert!(!failure.has_recovery());
+        }
+    }
+}
+
+#[test]
+fn test_copy_does_not_replay_source_interruptions_with_progress_or_recovery() {
+    for interruption in [
+        ReadInterruption::Progress(TransferProgress::Exact(1)),
+        ReadInterruption::Progress(TransferProgress::AtLeast(0)),
+        ReadInterruption::RecoveryRequired,
+        ReadInterruption::NestedRecoveryRequired,
+    ] {
+        let (filesystem, calls, bytes) = recording_filesystem(CopyResponse::DeclinedReadInterruption(interruption));
+        let failure = filesystem
+            .copy(&path("/source"), &path("/target"), CopyOptions::file())
+            .expect_err("source interruption with progress or recovery must stop copy");
+        assert_eq!(CopyFailureState::Indeterminate, failure.state());
+        assert_eq!(FsErrorKind::Interrupted, failure.error().kind());
+        assert_eq!(Some(&path("/source")), failure.error().path());
+        assert_eq!(Some("recording"), failure.error().provider());
+        assert_eq!(
+            ["try_copy", "stat", "open_reader", "open_writer", "read"],
+            calls.lock().expect("calls lock should succeed").as_slice()
+        );
+        assert!(bytes.lock().expect("bytes lock should succeed").is_empty());
+        assert!(matches!(
+            failure.recovery(),
+            Some(WriterRecovery::Opened(writer)) if writer.state() == WriterState::Open
+        ));
+        let transfer = failure
+            .error()
+            .source()
+            .and_then(|source| source.downcast_ref::<TransferError>())
+            .expect("original transfer error must remain in the filesystem error chain");
+        match interruption {
+            ReadInterruption::Progress(progress) => assert_eq!(progress, transfer.progress()),
+            ReadInterruption::RecoveryRequired => assert!(transfer.recovery_cause().is_some()),
+            ReadInterruption::NestedRecoveryRequired => assert!(
+                transfer
+                    .raw_io_error()
+                    .and_then(std::io::Error::get_ref)
+                    .and_then(|source| source.downcast_ref::<TransferError>())
+                    .is_some_and(|nested| matches!(nested, TransferError::RecoveryRequired { .. }))
+            ),
         }
     }
 }

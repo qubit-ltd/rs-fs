@@ -7,6 +7,7 @@
 // =============================================================================
 //! Regression coverage for write interruption retry boundaries.
 
+use std::error::Error;
 use std::io;
 use std::io::Cursor;
 use std::sync::Arc;
@@ -65,6 +66,8 @@ struct Provider(
     FsEffectState,
     bool,
     bool,
+    TransferProgress,
+    bool,
 );
 struct Writer(
     Arc<AtomicUsize>,
@@ -72,6 +75,8 @@ struct Writer(
     FsErrorKind,
     FsEffectState,
     bool,
+    bool,
+    TransferProgress,
     bool,
 );
 
@@ -126,6 +131,8 @@ impl FileSystemSpi for Provider {
                 self.3,
                 self.4,
                 self.5,
+                self.6,
+                self.7,
             )),
         ))
     }
@@ -135,10 +142,19 @@ impl Output for Writer {
     type Item = u8;
     unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
         if self.0.seq_cst().fetch_add(1) == 0 {
+            if self.7 {
+                let cause =
+                    TransferError::from_io(io::Error::from(io::ErrorKind::Interrupted), TransferProgress::Exact(0));
+                let recovery = TransferError::recovery_required(Arc::new(cause));
+                return Err(TransferError::from_io(
+                    io::Error::new(io::ErrorKind::Interrupted, recovery),
+                    self.6,
+                ));
+            }
             if self.4 {
                 return Err(TransferError::from_io(
                     io::Error::from(io::ErrorKind::Interrupted),
-                    TransferProgress::Exact(0),
+                    self.6,
                 ));
             }
             let mut inner = FsError::new(self.2, FsOperation::Write, "conflicting interruption");
@@ -150,7 +166,7 @@ impl Output for Writer {
                 .with_provider("scripted provider");
             Err(TransferError::from_io(
                 io::Error::new(io::ErrorKind::Interrupted, inner),
-                TransferProgress::Exact(0),
+                self.6,
             ))
         } else {
             let _ = &input[index..index + count];
@@ -192,6 +208,17 @@ fn filesystem_configured(
     ordinary: bool,
     omit_effect: bool,
 ) -> (FileSystem, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    filesystem_with_progress(kind, effect, ordinary, omit_effect, TransferProgress::Exact(0), false)
+}
+
+fn filesystem_with_progress(
+    kind: FsErrorKind,
+    effect: FsEffectState,
+    ordinary: bool,
+    omit_effect: bool,
+    progress: TransferProgress,
+    recovery_required: bool,
+) -> (FileSystem, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let commits = Arc::new(AtomicUsize::new(0));
     (
@@ -202,11 +229,39 @@ fn filesystem_configured(
             effect,
             ordinary,
             omit_effect,
+            progress,
+            recovery_required,
         ))
         .unwrap(),
         calls,
         commits,
     )
+}
+
+fn contains_recovery_required(error: &(dyn Error + 'static)) -> bool {
+    let mut current = Some(error);
+    while let Some(source) = current {
+        if source
+            .downcast_ref::<TransferError>()
+            .is_some_and(|transfer| matches!(transfer, TransferError::RecoveryRequired { .. }))
+        {
+            return true;
+        }
+        current = if let Some(transfer) = source.downcast_ref::<TransferError>() {
+            transfer
+                .raw_io_error()
+                .map(|nested| nested as &(dyn Error + 'static))
+                .or_else(|| source.source())
+        } else if let Some(io_error) = source.downcast_ref::<io::Error>() {
+            io_error
+                .get_ref()
+                .map(|nested| nested as &(dyn Error + 'static))
+                .or_else(|| source.source())
+        } else {
+            source.source()
+        };
+    }
+    false
 }
 
 #[test]
@@ -243,6 +298,43 @@ fn test_write_fully_does_not_retry_conflicting_interruption() {
         assert_eq!(0, commits.load_seq_cst());
         assert_eq!(WriterState::Indeterminate, writer.state());
         assert_eq!(WriteAbortOutcome::Indeterminate, writer.abort().unwrap());
+    }
+}
+
+#[test]
+fn test_write_fully_blocks_interruption_replay_with_progress_or_recovery() {
+    for (progress, recovery_required) in [
+        (TransferProgress::Exact(1), false),
+        (TransferProgress::AtLeast(0), false),
+        (TransferProgress::Exact(0), true),
+    ] {
+        let (fs, calls, commits) = filesystem_with_progress(
+            FsErrorKind::Interrupted,
+            FsEffectState::Unchanged,
+            true,
+            false,
+            progress,
+            recovery_required,
+        );
+        let mut writer = fs
+            .open_writer(&Path::parse("/target").unwrap(), WriteOptions::default())
+            .unwrap();
+        let error = writer
+            .write_fully(b"payload")
+            .expect_err("uncertain interruption must be a one-shot failure");
+        assert_eq!(1, calls.load_seq_cst());
+        assert_eq!(0, commits.load_seq_cst());
+        assert_eq!(WriterState::Indeterminate, writer.state());
+        assert_eq!(progress, error.progress());
+        assert!(
+            error.raw_io_error().is_some(),
+            "the original error must remain available"
+        );
+        assert!(writer.commit().is_err(), "an uncertain writer must reject commit");
+        assert_eq!(0, commits.load_seq_cst());
+        if recovery_required {
+            assert!(contains_recovery_required(&error));
+        }
     }
 }
 
@@ -309,4 +401,47 @@ fn test_stream_copy_does_not_retry_conflicting_interruption() {
     assert!(
         matches!(failure.recovery(), Some(WriterRecovery::Opened(writer)) if writer.state() == WriterState::Indeterminate)
     );
+}
+
+#[test]
+fn test_stream_copy_does_not_replay_interruption_with_progress_or_recovery() {
+    for (progress, recovery_required) in [
+        (TransferProgress::Exact(1), false),
+        (TransferProgress::AtLeast(0), false),
+        (TransferProgress::Exact(0), true),
+    ] {
+        let (fs, calls, commits) = filesystem_with_progress(
+            FsErrorKind::Interrupted,
+            FsEffectState::Unchanged,
+            true,
+            false,
+            progress,
+            recovery_required,
+        );
+        let failure = fs
+            .copy(
+                &Path::parse("/source").unwrap(),
+                &Path::parse("/target").unwrap(),
+                CopyOptions::file(),
+            )
+            .expect_err("uncertain write interruption must stop copy");
+        assert_eq!(1, calls.load_seq_cst());
+        assert_eq!(0, commits.load_seq_cst());
+        assert_eq!(FsErrorKind::Io, failure.error().kind());
+        assert_eq!(Some(&Path::parse("/target").unwrap()), failure.error().path());
+        assert_eq!(CopyFailureState::Indeterminate, failure.state());
+        assert!(matches!(
+            failure.recovery(),
+            Some(WriterRecovery::Opened(writer)) if writer.state() == WriterState::Indeterminate
+        ));
+        let transfer = failure
+            .error()
+            .source()
+            .and_then(|source| source.downcast_ref::<TransferError>())
+            .expect("original transfer error must remain in the filesystem error chain");
+        assert_eq!(progress, transfer.progress());
+        if recovery_required {
+            assert!(contains_recovery_required(transfer));
+        }
+    }
 }

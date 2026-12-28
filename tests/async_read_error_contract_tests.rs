@@ -86,9 +86,23 @@ impl std::fmt::Display for Marker {
 }
 impl Error for Marker {}
 
+fn data_corruption_error() -> FsError {
+    FsError::with_source(
+        FsErrorKind::DataCorruption,
+        FsOperation::Read,
+        "corrupt payload",
+        Marker,
+    )
+    .with_path(path())
+    .with_provider("script-provider")
+}
+
 #[derive(Clone)]
 enum Step {
     Error(io::ErrorKind),
+    Overcount,
+    DataCorruption,
+    IllegalPollDataCorruption,
     TypedInterrupted,
     Permission,
     PendingThenData,
@@ -117,6 +131,15 @@ impl AsyncInput for ScriptedInput {
         match this.step {
             Step::Error(kind) => Poll::Ready(Err(TransferError::from_io(
                 io::Error::new(kind, "injected"),
+                TransferProgress::Exact(0),
+            ))),
+            Step::Overcount => Poll::Ready(Ok(count + 1)),
+            Step::DataCorruption => Poll::Ready(Err(TransferError::from_io(
+                data_corruption_error().into_io_error(),
+                TransferProgress::Exact(0),
+            ))),
+            Step::IllegalPollDataCorruption => Poll::Ready(Err(TransferError::from_io(
+                io::Error::new(io::ErrorKind::Interrupted, data_corruption_error()),
                 TransferProgress::Exact(0),
             ))),
             Step::TypedInterrupted => Poll::Ready(Err(TransferError::from_io(
@@ -224,7 +247,11 @@ fn chain_has<T: Error + 'static>(error: &(dyn Error + 'static)) -> bool {
 
 #[test]
 fn test_forbidden_errors_are_io_without_retry() {
-    for kind in [io::ErrorKind::WouldBlock, io::ErrorKind::Interrupted] {
+    for kind in [
+        io::ErrorKind::WouldBlock,
+        io::ErrorKind::Interrupted,
+        io::ErrorKind::InvalidData,
+    ] {
         for prefix in [false, true] {
             let (filesystem, polls) = fs(Step::Error(kind));
             let result = if prefix {
@@ -237,6 +264,43 @@ fn test_forbidden_errors_are_io_without_retry() {
             assert_eq!(1, polls.load_seq_cst());
         }
     }
+}
+
+#[test]
+fn test_aggregate_reads_preserve_only_direct_typed_data_corruption() {
+    for prefix in [false, true] {
+        let (filesystem, polls) = fs(Step::DataCorruption);
+        let error = if prefix {
+            run(filesystem.read_prefix(&path(), ReadOptions::default(), 3)).unwrap_err()
+        } else {
+            run(filesystem.read_all(&path(), ReadOptions::default(), 10)).unwrap_err()
+        };
+        assert_eq!(FsErrorKind::DataCorruption, error.kind());
+        assert_eq!(Some(&path()), error.path());
+        assert_eq!(Some("script-provider"), error.provider());
+        assert!(chain_has::<Marker>(&error));
+        assert_eq!(1, polls.load_seq_cst());
+
+        let (filesystem, polls) = fs(Step::IllegalPollDataCorruption);
+        let error = if prefix {
+            run(filesystem.read_prefix(&path(), ReadOptions::default(), 3)).unwrap_err()
+        } else {
+            run(filesystem.read_all(&path(), ReadOptions::default(), 10)).unwrap_err()
+        };
+        assert_eq!(FsErrorKind::Io, error.kind());
+        assert_eq!(Some(&path()), error.path());
+        assert_eq!(Some("script-provider"), error.provider());
+        assert!(chain_has::<Marker>(&error));
+        assert_eq!(1, polls.load_seq_cst());
+    }
+}
+
+#[test]
+fn test_overreported_async_read_remains_io_contract_failure() {
+    let (filesystem, polls) = fs(Step::Overcount);
+    let error = run(filesystem.read_all(&path(), ReadOptions::default(), 10)).unwrap_err();
+    assert_eq!(FsErrorKind::Io, error.kind());
+    assert_eq!(1, polls.load_seq_cst());
 }
 
 #[test]

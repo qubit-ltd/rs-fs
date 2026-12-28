@@ -106,6 +106,9 @@ enum TypedEffect {
 enum Step {
     Data(&'static [u8]),
     OrdinaryInterrupted,
+    InterruptedProgress(TransferProgress),
+    RecoveryRequired { nested: bool },
+    DataCorruption,
     TypedInterrupted(TypedEffect),
     TypedInterruptedKindMismatch,
     TypedInterruptedFromCustomProvider,
@@ -137,6 +140,39 @@ impl Input for ScriptReader {
                 Step::OrdinaryInterrupted => {
                     return Err(TransferError::from_io(
                         io::Error::from(io::ErrorKind::Interrupted),
+                        TransferProgress::Exact(0),
+                    ));
+                }
+                Step::InterruptedProgress(progress) => {
+                    return Err(TransferError::from_io(
+                        io::Error::from(io::ErrorKind::Interrupted),
+                        progress,
+                    ));
+                }
+                Step::RecoveryRequired { nested } => {
+                    let cause =
+                        TransferError::from_io(io::Error::from(io::ErrorKind::Interrupted), TransferProgress::Exact(0));
+                    let recovery = TransferError::recovery_required(Arc::new(cause));
+                    return Err(if nested {
+                        TransferError::from_io(
+                            io::Error::new(io::ErrorKind::Interrupted, recovery),
+                            TransferProgress::Exact(0),
+                        )
+                    } else {
+                        recovery
+                    });
+                }
+                Step::DataCorruption => {
+                    return Err(TransferError::from_io(
+                        FsError::with_source(
+                            FsErrorKind::DataCorruption,
+                            FsOperation::Read,
+                            "provider confirmed corrupt data",
+                            SourceMarker,
+                        )
+                        .with_path(Path::parse(REQUEST_PATH).expect("script path"))
+                        .with_provider(PROVIDER_ID)
+                        .into_io_error(),
                         TransferProgress::Exact(0),
                     ));
                 }
@@ -505,6 +541,88 @@ fn test_direct_aggregate_reads_retry_safe_interruption() {
         }
         assert_eq!(b"after", &output);
         assert_eq!(2, calls.load_seq_cst());
+    }
+}
+
+#[test]
+fn test_aggregate_reads_stop_on_interruption_with_progress_or_recovery_requirement() {
+    for step in [
+        Step::InterruptedProgress(TransferProgress::Exact(1)),
+        Step::InterruptedProgress(TransferProgress::AtLeast(0)),
+        Step::RecoveryRequired { nested: false },
+        Step::RecoveryRequired { nested: true },
+    ] {
+        let (fs, calls) = filesystem([step.clone(), Step::Data(b"must not be read"), Step::Eof]);
+        let path = Path::parse(REQUEST_PATH).expect("path");
+        let error = fs
+            .read_all(&path, ReadOptions::default(), 2)
+            .expect_err("unsafe interruption must stop before another read");
+        assert_eq!(FsErrorKind::Interrupted, error.kind());
+        assert_eq!(FsOperation::Read, error.operation());
+        assert_eq!(Some(&path), error.path());
+        assert_eq!(Some(PROVIDER_ID), error.provider());
+        let transfer = error
+            .source()
+            .and_then(|source| source.downcast_ref::<TransferError>())
+            .expect("transfer error must remain in the source chain");
+        match &step {
+            Step::InterruptedProgress(progress) => assert_eq!(*progress, transfer.progress()),
+            Step::RecoveryRequired { nested: false } => assert!(transfer.recovery_cause().is_some()),
+            Step::RecoveryRequired { nested: true } => assert!(
+                transfer
+                    .raw_io_error()
+                    .and_then(io::Error::get_ref)
+                    .and_then(|source| source.downcast_ref::<TransferError>())
+                    .is_some_and(|nested| matches!(nested, TransferError::RecoveryRequired { .. }))
+            ),
+            _ => unreachable!(),
+        }
+        assert_eq!(1, calls.load_seq_cst());
+
+        let (fs, calls) = filesystem([step.clone(), Step::Data(b"must not be read"), Step::Eof]);
+        let error = fs
+            .read_prefix(&path, ReadOptions::default(), 2)
+            .expect_err("unsafe interruption must stop before another read");
+        assert_eq!(FsErrorKind::Interrupted, error.kind());
+        assert_eq!(FsOperation::Read, error.operation());
+        assert_eq!(Some(&path), error.path());
+        assert_eq!(Some(PROVIDER_ID), error.provider());
+        let transfer = error
+            .source()
+            .and_then(|source| source.downcast_ref::<TransferError>())
+            .expect("transfer error must remain in the source chain");
+        match &step {
+            Step::InterruptedProgress(progress) => assert_eq!(*progress, transfer.progress()),
+            Step::RecoveryRequired { nested: false } => assert!(transfer.recovery_cause().is_some()),
+            Step::RecoveryRequired { nested: true } => assert!(
+                transfer
+                    .raw_io_error()
+                    .and_then(io::Error::get_ref)
+                    .and_then(|source| source.downcast_ref::<TransferError>())
+                    .is_some_and(|nested| matches!(nested, TransferError::RecoveryRequired { .. }))
+            ),
+            _ => unreachable!(),
+        }
+        assert_eq!(1, calls.load_seq_cst());
+    }
+}
+
+#[test]
+fn test_aggregate_reads_preserve_direct_typed_data_corruption() {
+    let path = Path::parse(REQUEST_PATH).expect("path");
+    for prefix in [false, true] {
+        let (fs, calls) = filesystem([Step::DataCorruption]);
+        let error = if prefix {
+            fs.read_prefix(&path, ReadOptions::default(), 2).unwrap_err()
+        } else {
+            fs.read_all(&path, ReadOptions::default(), 2).unwrap_err()
+        };
+        assert_eq!(FsErrorKind::DataCorruption, error.kind());
+        assert_eq!(FsOperation::Read, error.operation());
+        assert_eq!(Some(&path), error.path());
+        assert_eq!(Some(PROVIDER_ID), error.provider());
+        assert!(source_contains::<SourceMarker>(&error));
+        assert_eq!(1, calls.load_seq_cst());
     }
 }
 

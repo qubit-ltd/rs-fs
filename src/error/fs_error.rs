@@ -180,7 +180,11 @@ impl FsError {
         let kind = if error.kind() == io::ErrorKind::InvalidData {
             // qubit-io uses InvalidData for stream contract violations such as
             // forbidden WouldBlock and Interrupted results.
-            FsErrorKind::Io
+            if Self::is_direct_data_corruption(&error) {
+                FsErrorKind::DataCorruption
+            } else {
+                FsErrorKind::Io
+            }
         } else if source_error.is_some() {
             source_error.as_ref().map_or(FsErrorKind::Io, |source| source.0)
         } else {
@@ -197,6 +201,30 @@ impl FsError {
             result.effect_state = source.7;
         }
         result
+    }
+
+    /// Identifies a provider-confirmed corruption carried by a valid direct
+    /// zero-progress transfer error.
+    ///
+    /// # Parameters
+    /// - `error`: Transfer failure to inspect before applying the generic
+    ///   `InvalidData` contract-error classification.
+    ///
+    /// # Returns
+    /// `true` only when the direct I/O payload is a typed data-corruption error
+    /// with exactly zero confirmed progress.
+    fn is_direct_data_corruption(error: &TransferError) -> bool {
+        matches!(
+            error,
+            TransferError::Io {
+                cause,
+                progress: qubit_io::TransferProgress::Exact(0),
+            } if cause.kind() == io::ErrorKind::InvalidData
+                && cause
+                    .get_ref()
+                    .and_then(|source| source.downcast_ref::<Self>())
+                    .is_some_and(|source| source.kind() == FsErrorKind::DataCorruption)
+        )
     }
 
     /// Finds an embedded filesystem error through transfer and I/O wrappers.

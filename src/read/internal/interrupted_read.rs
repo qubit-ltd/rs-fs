@@ -8,6 +8,7 @@
 
 //! Retry policy for recoverable synchronous stream interruptions.
 
+use std::error::Error;
 use std::io;
 
 use qubit_io::ByteInput;
@@ -32,15 +33,49 @@ use crate::error::FsErrorKind;
 /// interruption known to have no effect.
 #[must_use]
 fn retryable(error: &TransferError) -> bool {
-    if let Some(fs_error) = error
-        .raw_io_error()
-        .and_then(io::Error::get_ref)
-        .and_then(|source| source.downcast_ref::<FsError>())
-    {
+    let TransferError::Io {
+        cause,
+        progress: TransferProgress::Exact(0),
+    } = error
+    else {
+        return false;
+    };
+    if cause.kind() != io::ErrorKind::Interrupted || has_recovery_required_cause(cause) {
+        return false;
+    }
+    if let Some(fs_error) = cause.get_ref().and_then(|source| source.downcast_ref::<FsError>()) {
         return fs_error.kind() == FsErrorKind::Interrupted
             && matches!(fs_error.effect_state(), None | Some(FsEffectState::Unchanged));
     }
-    error.kind() == io::ErrorKind::Interrupted
+    true
+}
+
+/// Detects structured recovery requirements nested under a direct I/O error.
+///
+/// # Parameters
+/// - `error`: Direct I/O cause whose source chain is inspected.
+///
+/// # Returns
+/// `true` when a nested transfer error requires stream reconciliation.
+fn has_recovery_required_cause(error: &io::Error) -> bool {
+    let mut current = error.get_ref().map(|source| source as &(dyn Error + 'static));
+    while let Some(source) = current {
+        if source
+            .downcast_ref::<TransferError>()
+            .is_some_and(|transfer| matches!(transfer, TransferError::RecoveryRequired { .. }))
+        {
+            return true;
+        }
+        current = if let Some(io_error) = source.downcast_ref::<io::Error>() {
+            io_error
+                .get_ref()
+                .map(|nested| nested as &(dyn Error + 'static))
+                .or_else(|| source.source())
+        } else {
+            source.source()
+        };
+    }
+    false
 }
 
 /// Reads from `input`, retrying interruptions known not to have changed state.
