@@ -257,11 +257,12 @@ impl FsError {
     fn transfer_io_kind(error: &TransferError) -> Option<io::ErrorKind> {
         match scan_primary_sources(error, |cause| {
             cause.downcast_ref::<io::Error>().and_then(|io_error| {
-                let wraps_mirror = io_error
-                    .get_ref()
-                    .and_then(|payload| payload.downcast_ref::<TransferError>())
-                    .is_some_and(|transfer| matches!(transfer, TransferError::Mirror { .. }));
-                (!wraps_mirror).then(|| io_error.kind())
+                let transparent_mirror = io_error.kind() == io::ErrorKind::Other
+                    && io_error
+                        .get_ref()
+                        .and_then(|payload| payload.downcast_ref::<TransferError>())
+                        .is_some_and(|transfer| matches!(transfer, TransferError::Mirror { .. }));
+                (!transparent_mirror).then(|| io_error.kind())
             })
         }) {
             SourceScan::Found(kind) => Some(kind),

@@ -96,6 +96,9 @@ struct AccountingFixture {
     accepted: Mutex<Vec<u8>>,
     progress: TransferProgress,
     mirrored_progress: Option<TransferProgress>,
+    primary_kind: io::ErrorKind,
+    mirrored_kind: io::ErrorKind,
+    outer_kind: Option<io::ErrorKind>,
     short_before_failure: bool,
     accepted_on_failure: usize,
     flushes: StdAtomicUsize,
@@ -131,19 +134,20 @@ impl FileSystemSpi for Provider {
             return Err(FsError::new(FsErrorKind::NotFound, FsOperation::Stat, "missing target")
                 .with_effect_state(FsEffectState::Unchanged));
         }
+        let length = if request.path().as_str() == "/source" { 2 } else { 7 };
         Ok(StatResponse::new(
             request.path().clone(),
-            FileMetadata::new(FileKind::File).with_len(Some(7)),
+            FileMetadata::new(FileKind::File).with_len(Some(length)),
         ))
     }
     fn open_reader(&self, request: OpenReaderRequest<'_>) -> FsResult<OpenedReader> {
-        let info = OpenedFileInfo::new(FileSystemId::new(ID)?, request.path().clone())
-            .with_metadata(FileMetadata::new(FileKind::File).with_len(Some(7)));
         let contents = if request.path().as_str() == "/source" {
             b"xy".to_vec()
         } else {
             b"payload".to_vec()
         };
+        let info = OpenedFileInfo::new(FileSystemId::new(ID)?, request.path().clone())
+            .with_metadata(FileMetadata::new(FileKind::File).with_len(Some(contents.len() as u64)));
         Ok(OpenedReader::new(info, Box::new(Cursor::new(contents))))
     }
     fn open_writer(&self, request: OpenWriterRequest<'_>) -> FsResult<OpenedWriter> {
@@ -186,13 +190,17 @@ impl Output for Writer {
             if fixture.short_before_failure && call == 0 {
                 return Ok(accepted);
             }
-            let cause = io::Error::from(io::ErrorKind::StorageFull);
+            let cause = io::Error::from(fixture.primary_kind);
             let error = TransferError::from_io(cause, fixture.progress);
-            return Err(if let Some(mirrored) = fixture.mirrored_progress {
-                let branch = TransferError::from_io(io::Error::other("mirror failed"), mirrored);
+            let error = if let Some(mirrored) = fixture.mirrored_progress {
+                let branch = TransferError::from_io(io::Error::from(fixture.mirrored_kind), mirrored);
                 TransferError::mirror(Some(error), Some(branch), fixture.progress, mirrored).unwrap()
             } else {
                 error
+            };
+            return Err(match fixture.outer_kind {
+                Some(kind) => TransferError::from_io(io::Error::new(kind, error), fixture.progress),
+                None => error,
             });
         }
         if self.0.seq_cst().fetch_add(1) == 0 {
@@ -326,11 +334,34 @@ fn accounting_filesystem(
     short_before_failure: bool,
     accepted_on_failure: usize,
 ) -> (FileSystem, Arc<AccountingFixture>, Arc<AtomicUsize>) {
+    accounting_filesystem_with_kinds(
+        progress,
+        mirrored_progress,
+        short_before_failure,
+        accepted_on_failure,
+        io::ErrorKind::StorageFull,
+        io::ErrorKind::Other,
+        None,
+    )
+}
+
+fn accounting_filesystem_with_kinds(
+    progress: TransferProgress,
+    mirrored_progress: Option<TransferProgress>,
+    short_before_failure: bool,
+    accepted_on_failure: usize,
+    primary_kind: io::ErrorKind,
+    mirrored_kind: io::ErrorKind,
+    outer_kind: Option<io::ErrorKind>,
+) -> (FileSystem, Arc<AccountingFixture>, Arc<AtomicUsize>) {
     let fixture = Arc::new(AccountingFixture {
         calls: StdAtomicUsize::new(0),
         accepted: Mutex::new(Vec::new()),
         progress,
         mirrored_progress,
+        primary_kind,
+        mirrored_kind,
+        outer_kind,
         short_before_failure,
         accepted_on_failure,
         flushes: StdAtomicUsize::new(0),
@@ -661,6 +692,363 @@ fn test_stream_copy_records_provider_confirmed_bytes_and_failed_count() {
         failure.recovery(),
         Some(WriterRecovery::Opened(writer)) if writer.state() == WriterState::Indeterminate
     ));
+}
+
+fn transfer_source(error: &FsError) -> &TransferError {
+    error
+        .source()
+        .and_then(|source| source.downcast_ref::<TransferError>())
+        .expect("transfer error remains in the filesystem error source chain")
+}
+
+fn mirrored_transfer(error: &TransferError) -> &TransferError {
+    match error {
+        TransferError::Mirror { .. } => error,
+        TransferError::Io { cause, .. } => cause
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<TransferError>())
+            .expect("I/O payload retains the original mirror"),
+        _ => panic!("expected mirror transfer error"),
+    }
+}
+
+fn assert_invalid_mirror_progress(
+    transfer: &TransferError,
+    primary_progress: TransferProgress,
+    mirrored_progress: TransferProgress,
+    primary_kind: io::ErrorKind,
+    mirrored_kind: io::ErrorKind,
+) {
+    assert_eq!(TransferProgress::AtLeast(0), transfer.progress());
+    let invalid_data = transfer.raw_io_error().expect("contract error exposes its I/O kind");
+    assert_eq!(io::ErrorKind::InvalidData, invalid_data.kind());
+    let original = invalid_data
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<TransferError>())
+        .expect("contract error retains original mirror");
+    assert!(matches!(original, TransferError::Mirror { .. }));
+    let mirror = mirrored_transfer(original);
+    let primary = mirror.primary_error().expect("primary diagnostic retained");
+    let branch = mirror.branch_error().expect("mirror diagnostic retained");
+    assert_eq!(primary_progress, primary.progress());
+    assert_eq!(mirrored_progress, branch.progress());
+    assert_eq!(Some(primary_kind), primary.raw_io_error().map(io::Error::kind));
+    assert_eq!(Some(mirrored_kind), branch.raw_io_error().map(io::Error::kind));
+}
+
+#[test]
+fn test_explicit_io_kind_wrapping_mirror_is_preserved_for_write_all_and_copy() {
+    for operation in ["write_all", "copy"] {
+        let (filesystem, fixture, commits) = accounting_filesystem_with_kinds(
+            TransferProgress::Exact(0),
+            Some(TransferProgress::Exact(0)),
+            false,
+            0,
+            io::ErrorKind::NotFound,
+            io::ErrorKind::BrokenPipe,
+            Some(io::ErrorKind::PermissionDenied),
+        );
+        if operation == "write_all" {
+            let failure = filesystem
+                .write_all(&Path::parse("/target").unwrap(), b"xy", WriteOptions::default())
+                .expect_err("explicit outer permission error must fail");
+            assert_explicit_mirror_error(failure.error(), operation);
+        } else {
+            let failure = filesystem
+                .copy(
+                    &Path::parse("/source").unwrap(),
+                    &Path::parse("/target").unwrap(),
+                    CopyOptions::file(),
+                )
+                .expect_err("streaming copy must preserve explicit outer permission error");
+            assert_explicit_mirror_error(failure.error(), operation);
+        }
+        assert_eq!(1, fixture.calls.load(Ordering::SeqCst), "{operation}");
+        assert_eq!(0, fixture.flushes.load(Ordering::SeqCst), "{operation}");
+        assert_eq!(0, commits.load_seq_cst(), "{operation}");
+    }
+}
+
+fn assert_explicit_mirror_error(error: &FsError, operation: &str) {
+    assert_eq!(FsErrorKind::PermissionDenied, error.kind(), "{operation}");
+    let transfer = transfer_source(error);
+    assert_eq!(
+        Some(io::ErrorKind::PermissionDenied),
+        transfer.raw_io_error().map(io::Error::kind)
+    );
+    let mirror = mirrored_transfer(transfer);
+    assert_eq!(
+        Some(io::ErrorKind::NotFound),
+        mirror
+            .primary_error()
+            .and_then(TransferError::raw_io_error)
+            .map(io::Error::kind)
+    );
+    assert_eq!(
+        Some(io::ErrorKind::BrokenPipe),
+        mirror
+            .branch_error()
+            .and_then(TransferError::raw_io_error)
+            .map(io::Error::kind)
+    );
+    assert!(
+        transfer.source().is_some(),
+        "{operation} source chain stays inspectable"
+    );
+}
+
+#[test]
+fn test_interrupted_mirror_overreport_is_normalized_before_accounting() {
+    let (filesystem, fixture, commits) = accounting_filesystem_with_kinds(
+        TransferProgress::Exact(1),
+        Some(TransferProgress::Exact(3)),
+        false,
+        1,
+        io::ErrorKind::Interrupted,
+        io::ErrorKind::BrokenPipe,
+        None,
+    );
+    let mut writer = filesystem
+        .open_writer(&Path::parse("/target").unwrap(), WriteOptions::default())
+        .unwrap();
+    let error = writer
+        .write(b"xy")
+        .expect_err("mirror progress exceeds the two-byte request");
+    assert_eq!(io::ErrorKind::InvalidData, error.raw_io_error().unwrap().kind());
+    assert_eq!(TransferProgress::AtLeast(0), error.progress());
+    assert_eq!(WriterState::Indeterminate, writer.state());
+    assert_eq!(1, fixture.calls.load(Ordering::SeqCst));
+    assert_eq!(0, fixture.flushes.load(Ordering::SeqCst));
+    assert_eq!(0, commits.load_seq_cst());
+    let original = error
+        .raw_io_error()
+        .and_then(io::Error::get_ref)
+        .and_then(|source| source.downcast_ref::<TransferError>())
+        .expect("normalized error retains original mirror payload");
+    let mirror = mirrored_transfer(original);
+    assert_eq!(
+        Some(io::ErrorKind::Interrupted),
+        mirror
+            .primary_error()
+            .and_then(TransferError::raw_io_error)
+            .map(io::Error::kind)
+    );
+    assert_eq!(
+        Some(io::ErrorKind::BrokenPipe),
+        mirror
+            .branch_error()
+            .and_then(TransferError::raw_io_error)
+            .map(io::Error::kind)
+    );
+    assert_eq!(TransferProgress::Exact(1), mirror.primary_error().unwrap().progress());
+    assert_eq!(TransferProgress::Exact(3), mirror.branch_error().unwrap().progress());
+}
+
+#[test]
+fn test_interrupted_mirror_overreport_is_normalized_by_write_all_and_copy() {
+    for operation in ["write_all", "copy"] {
+        let (filesystem, fixture, commits) = accounting_filesystem_with_kinds(
+            TransferProgress::Exact(1),
+            Some(TransferProgress::Exact(3)),
+            false,
+            1,
+            io::ErrorKind::Interrupted,
+            io::ErrorKind::BrokenPipe,
+            None,
+        );
+        if operation == "write_all" {
+            let failure = filesystem
+                .write_all(&Path::parse("/target").unwrap(), b"xy", WriteOptions::default())
+                .expect_err("invalid mirror progress must fail write_all");
+            assert_eq!(0, failure.written_bytes());
+            assert_eq!(WriteFailureState::Indeterminate, failure.state());
+            assert_eq!(FsErrorKind::Io, failure.error().kind());
+            assert!(matches!(
+                failure.recovery(),
+                Some(WriterRecovery::Opened(writer)) if writer.state() == WriterState::Indeterminate
+            ));
+            assert_invalid_mirror_progress(
+                transfer_source(failure.error()),
+                TransferProgress::Exact(1),
+                TransferProgress::Exact(3),
+                io::ErrorKind::Interrupted,
+                io::ErrorKind::BrokenPipe,
+            );
+        } else {
+            let failure = filesystem
+                .copy(
+                    &Path::parse("/source").unwrap(),
+                    &Path::parse("/target").unwrap(),
+                    CopyOptions::file(),
+                )
+                .expect_err("invalid mirror progress must fail stream copy");
+            assert_eq!(0, failure.partial_stats().bytes);
+            assert_eq!(1, failure.partial_stats().failed);
+            assert_eq!(CopyFailureState::Indeterminate, failure.state());
+            assert_eq!(FsErrorKind::Io, failure.error().kind());
+            assert!(matches!(
+                failure.recovery(),
+                Some(WriterRecovery::Opened(writer)) if writer.state() == WriterState::Indeterminate
+            ));
+            assert_invalid_mirror_progress(
+                transfer_source(failure.error()),
+                TransferProgress::Exact(1),
+                TransferProgress::Exact(3),
+                io::ErrorKind::Interrupted,
+                io::ErrorKind::BrokenPipe,
+            );
+        }
+        assert_eq!(1, fixture.calls.load(Ordering::SeqCst), "{operation}");
+        assert_eq!(b"x", fixture.accepted.lock().unwrap().as_slice(), "{operation}");
+        assert_eq!(0, fixture.flushes.load(Ordering::SeqCst), "{operation}");
+        assert_eq!(0, commits.load_seq_cst(), "{operation}");
+    }
+}
+
+#[test]
+fn test_mirror_progress_bounds_reject_exact_and_at_least_overreports() {
+    for (primary_progress, mirrored_progress, primary_kind) in [
+        (
+            TransferProgress::Exact(3),
+            TransferProgress::Exact(0),
+            io::ErrorKind::StorageFull,
+        ),
+        (
+            TransferProgress::AtLeast(3),
+            TransferProgress::Exact(0),
+            io::ErrorKind::StorageFull,
+        ),
+        (
+            TransferProgress::Exact(1),
+            TransferProgress::Exact(3),
+            io::ErrorKind::Interrupted,
+        ),
+        (
+            TransferProgress::Exact(1),
+            TransferProgress::AtLeast(3),
+            io::ErrorKind::Interrupted,
+        ),
+    ] {
+        let (filesystem, fixture, _) = accounting_filesystem_with_kinds(
+            primary_progress,
+            Some(mirrored_progress),
+            false,
+            1,
+            primary_kind,
+            io::ErrorKind::BrokenPipe,
+            None,
+        );
+        let mut writer = filesystem
+            .open_writer(&Path::parse("/target").unwrap(), WriteOptions::default())
+            .unwrap();
+        let error = writer.write(b"xy").expect_err("overreported mirror branch is invalid");
+        assert_invalid_mirror_progress(
+            &error,
+            primary_progress,
+            mirrored_progress,
+            primary_kind,
+            io::ErrorKind::BrokenPipe,
+        );
+        assert_eq!(WriterState::Indeterminate, writer.state());
+        assert_eq!(1, fixture.calls.load(Ordering::SeqCst));
+        assert_eq!(0, fixture.flushes.load(Ordering::SeqCst));
+        assert_eq!(b"x", fixture.accepted.lock().unwrap().as_slice());
+    }
+}
+
+#[test]
+fn test_legal_interrupted_mirror_progress_is_preserved_without_retry() {
+    for (primary_progress, mirrored_progress, expected_bytes) in [
+        (TransferProgress::Exact(1), TransferProgress::Exact(1), 1),
+        (TransferProgress::Exact(2), TransferProgress::Exact(2), 2),
+    ] {
+        let (filesystem, fixture, commits) = accounting_filesystem_with_kinds(
+            primary_progress,
+            Some(mirrored_progress),
+            false,
+            expected_bytes,
+            io::ErrorKind::Interrupted,
+            io::ErrorKind::BrokenPipe,
+            None,
+        );
+        let failure = filesystem
+            .write_all(&Path::parse("/target").unwrap(), b"xy", WriteOptions::default())
+            .expect_err("provider interruption remains a failure");
+        assert_eq!(expected_bytes as u64, failure.written_bytes());
+        assert_eq!(1, fixture.calls.load(Ordering::SeqCst));
+        assert_eq!(0, fixture.flushes.load(Ordering::SeqCst));
+        assert_eq!(0, commits.load_seq_cst());
+        assert_eq!(WriteFailureState::Indeterminate, failure.state());
+        let transfer = transfer_source(failure.error());
+        assert_eq!(primary_progress, transfer.progress());
+        assert_eq!(Some(io::ErrorKind::Other), transfer.raw_io_error().map(io::Error::kind));
+        let mirror = mirrored_transfer(transfer);
+        assert_eq!(primary_progress, mirror.primary_error().unwrap().progress());
+        assert_eq!(mirrored_progress, mirror.branch_error().unwrap().progress());
+    }
+}
+
+#[test]
+fn test_mirror_overreport_after_short_write_preserves_only_valid_prefix() {
+    for operation in ["write_all", "copy"] {
+        let (filesystem, fixture, commits) = accounting_filesystem_with_kinds(
+            TransferProgress::Exact(1),
+            Some(TransferProgress::AtLeast(3)),
+            true,
+            1,
+            io::ErrorKind::Interrupted,
+            io::ErrorKind::BrokenPipe,
+            None,
+        );
+        if operation == "write_all" {
+            let failure = filesystem
+                .write_all(&Path::parse("/target").unwrap(), b"xy", WriteOptions::default())
+                .expect_err("overreported mirror progress fails after valid short write");
+            assert_eq!(1, failure.written_bytes());
+            assert_eq!(WriteFailureState::Indeterminate, failure.state());
+            let transfer = transfer_source(failure.error());
+            assert_eq!(TransferProgress::AtLeast(1), transfer.progress());
+            let invalid_data = transfer.raw_io_error().expect("InvalidData payload retained");
+            assert_eq!(io::ErrorKind::InvalidData, invalid_data.kind());
+            let original = invalid_data
+                .get_ref()
+                .and_then(|source| source.downcast_ref::<TransferError>())
+                .unwrap();
+            let mirror = mirrored_transfer(original);
+            assert_eq!(TransferProgress::Exact(1), mirror.primary_error().unwrap().progress());
+            assert_eq!(TransferProgress::AtLeast(3), mirror.branch_error().unwrap().progress());
+            assert!(matches!(
+                failure.recovery(),
+                Some(WriterRecovery::Opened(writer)) if writer.state() == WriterState::Indeterminate
+            ));
+        } else {
+            let failure = filesystem
+                .copy(
+                    &Path::parse("/source").unwrap(),
+                    &Path::parse("/target").unwrap(),
+                    CopyOptions::file(),
+                )
+                .expect_err("overreported mirror progress fails streaming copy after short write");
+            assert_eq!(1, failure.partial_stats().bytes);
+            assert_eq!(1, failure.partial_stats().failed);
+            assert_eq!(CopyFailureState::Indeterminate, failure.state());
+            assert_invalid_mirror_progress(
+                transfer_source(failure.error()),
+                TransferProgress::Exact(1),
+                TransferProgress::AtLeast(3),
+                io::ErrorKind::Interrupted,
+                io::ErrorKind::BrokenPipe,
+            );
+            assert!(matches!(
+                failure.recovery(),
+                Some(WriterRecovery::Opened(writer)) if writer.state() == WriterState::Indeterminate
+            ));
+        }
+        assert_eq!(2, fixture.calls.load(Ordering::SeqCst), "{operation}");
+        assert_eq!(b"xy", fixture.accepted.lock().unwrap().as_slice(), "{operation}");
+        assert_eq!(0, fixture.flushes.load(Ordering::SeqCst), "{operation}");
+        assert_eq!(0, commits.load_seq_cst(), "{operation}");
+    }
 }
 
 #[test]

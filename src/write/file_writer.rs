@@ -580,6 +580,15 @@ impl Output for FileWriter {
                         (count, mirrored)
                     }
                 };
+                if matches!(error, TransferError::Mirror { .. })
+                    && (confirmed > count || mirrored.is_some_and(|value| value > count))
+                {
+                    self.state = WriterState::Indeterminate;
+                    return Err(TransferError::from_io(
+                        IoError::new(IoErrorKind::InvalidData, error),
+                        TransferProgress::AtLeast(0),
+                    ));
+                }
                 if confirmed <= count
                     && mirrored.is_none_or(|value| value <= count)
                     && let Err(accounting_error) = self.record_written_bytes(confirmed)
