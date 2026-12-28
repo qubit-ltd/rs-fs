@@ -235,6 +235,8 @@ struct ZeroProgressAppendProbe {
     writes: std::sync::Arc<std::sync::Mutex<usize>>,
     commits: std::sync::Arc<std::sync::Mutex<usize>>,
     aborts: std::sync::Arc<std::sync::Mutex<usize>>,
+    zero_first_write: bool,
+    created_at_open: std::sync::Arc<std::sync::Mutex<bool>>,
 }
 
 struct ZeroProgressAppendWriter {
@@ -244,6 +246,7 @@ struct ZeroProgressAppendWriter {
     writes: std::sync::Arc<std::sync::Mutex<usize>>,
     commits: std::sync::Arc<std::sync::Mutex<usize>>,
     aborts: std::sync::Arc<std::sync::Mutex<usize>>,
+    zero_first_write: bool,
 }
 
 impl Output for ZeroProgressAppendWriter {
@@ -252,6 +255,9 @@ impl Output for ZeroProgressAppendWriter {
     unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
         let mut writes = self.writes.lock().expect("writes lock");
         *writes += 1;
+        if self.zero_first_write {
+            return Ok(0);
+        }
         if *writes > 1 {
             return Ok(0);
         }
@@ -330,6 +336,9 @@ impl FileSystemSpi for ZeroProgressAppendProbe {
 
     fn open_writer(&self, request: OpenWriterRequest<'_>) -> FsResult<OpenedWriter> {
         assert_eq!(self.disposition, request.options().options().disposition());
+        if self.direct && self.disposition == WriteDisposition::CreateNew {
+            *self.created_at_open.lock().expect("created-at-open lock") = true;
+        }
         Ok(OpenedWriter::new(
             OpenedFileInfo::new(self.properties().info().id().clone(), request.path().clone()),
             Box::new(ZeroProgressAppendWriter {
@@ -339,6 +348,7 @@ impl FileSystemSpi for ZeroProgressAppendProbe {
                 writes: self.writes.clone(),
                 commits: self.commits.clone(),
                 aborts: self.aborts.clone(),
+                zero_first_write: self.zero_first_write,
             }),
         ))
     }
@@ -347,12 +357,21 @@ impl FileSystemSpi for ZeroProgressAppendProbe {
 fn zero_progress_filesystem(
     direct: bool,
     disposition: WriteDisposition,
-) -> (FileSystem, SharedBytes, SharedCount, SharedCount, SharedCount) {
+    zero_first_write: bool,
+) -> (
+    FileSystem,
+    SharedBytes,
+    SharedCount,
+    SharedCount,
+    SharedCount,
+    std::sync::Arc<std::sync::Mutex<bool>>,
+) {
     let target = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let staging = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let writes = std::sync::Arc::new(std::sync::Mutex::new(0));
     let commits = std::sync::Arc::new(std::sync::Mutex::new(0));
     let aborts = std::sync::Arc::new(std::sync::Mutex::new(0));
+    let created_at_open = std::sync::Arc::new(std::sync::Mutex::new(false));
     let filesystem = FileSystem::from_spi(ZeroProgressAppendProbe {
         target: target.clone(),
         staging,
@@ -361,14 +380,17 @@ fn zero_progress_filesystem(
         writes: writes.clone(),
         commits: commits.clone(),
         aborts: aborts.clone(),
+        zero_first_write,
+        created_at_open: created_at_open.clone(),
     })
     .expect("facade");
-    (filesystem, target, writes, commits, aborts)
+    (filesystem, target, writes, commits, aborts, created_at_open)
 }
 
 #[test]
 fn test_write_all_zero_progress_after_append_prefix_preserves_publication_facts() {
-    let (filesystem, target, writes, commits, aborts) = zero_progress_filesystem(true, WriteDisposition::Append);
+    let (filesystem, target, writes, commits, aborts, _) =
+        zero_progress_filesystem(true, WriteDisposition::Append, false);
     let mut failure = filesystem
         .write_all(
             &Path::parse("/target").expect("path"),
@@ -409,7 +431,7 @@ fn test_write_all_zero_progress_after_append_prefix_preserves_publication_facts(
 #[test]
 fn test_write_all_zero_progress_after_direct_create_new_prefix_is_indeterminate() {
     for disposition in [WriteDisposition::CreateNew, WriteDisposition::CreateOrReplace] {
-        let (filesystem, target, writes, commits, aborts) = zero_progress_filesystem(true, disposition);
+        let (filesystem, target, writes, commits, aborts, _) = zero_progress_filesystem(true, disposition, false);
         let mut failure = filesystem
             .write_all(
                 &Path::parse("/target").expect("path"),
@@ -432,7 +454,8 @@ fn test_write_all_zero_progress_after_direct_create_new_prefix_is_indeterminate(
 
 #[test]
 fn test_write_all_zero_progress_empty_payload_is_successful() {
-    let (filesystem, target, writes, commits, aborts) = zero_progress_filesystem(true, WriteDisposition::Append);
+    let (filesystem, target, writes, commits, aborts, _) =
+        zero_progress_filesystem(true, WriteDisposition::Append, false);
     let outcome = filesystem
         .write_all(
             &Path::parse("/empty").expect("path"),
@@ -449,7 +472,8 @@ fn test_write_all_zero_progress_empty_payload_is_successful() {
 
 #[test]
 fn test_write_all_zero_progress_after_staged_prefix_remains_unpublished() {
-    let (filesystem, target, writes, commits, aborts) = zero_progress_filesystem(false, WriteDisposition::CreateNew);
+    let (filesystem, target, writes, commits, aborts, _) =
+        zero_progress_filesystem(false, WriteDisposition::CreateNew, false);
     let mut failure = filesystem
         .write_all(
             &Path::parse("/target").expect("path"),
@@ -476,6 +500,46 @@ fn test_write_all_zero_progress_after_staged_prefix_remains_unpublished() {
     assert!(target.lock().expect("target").is_empty());
     assert_eq!(WriteFailureState::Indeterminate, failure.state());
     assert_eq!(2, failure.written_bytes());
+}
+
+#[test]
+fn test_write_all_first_zero_progress_after_direct_create_new_is_indeterminate() {
+    let (filesystem, target, writes, commits, aborts, created_at_open) =
+        zero_progress_filesystem(true, WriteDisposition::CreateNew, true);
+    let mut failure = filesystem
+        .write_all(
+            &Path::parse("/target").expect("path"),
+            b"data",
+            WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+        )
+        .expect_err("first nonempty zero progress is WriteZero");
+
+    assert!(*created_at_open.lock().expect("created-at-open"));
+    assert!(target.lock().expect("target").is_empty());
+    assert_eq!(0, failure.written_bytes());
+    assert_eq!(WriteFailureState::Indeterminate, failure.state());
+    assert_eq!(1, *writes.lock().expect("writes"));
+    assert_eq!(0, *commits.lock().expect("commits"));
+    assert_eq!(0, *aborts.lock().expect("aborts"));
+    assert_eq!(
+        std::io::ErrorKind::WriteZero,
+        failure
+            .error()
+            .source()
+            .and_then(|source| source.downcast_ref::<TransferError>())
+            .and_then(TransferError::raw_io_error)
+            .map(std::io::Error::kind)
+            .unwrap(),
+    );
+    let Some(WriterRecovery::Opened(writer)) = failure.recovery_mut() else {
+        panic!("direct CreateNew writer retained for recovery");
+    };
+    assert_eq!(WriterState::Indeterminate, writer.state());
+    assert!(
+        writer.commit().is_err(),
+        "indeterminate writer cannot be committed on retry"
+    );
+    assert_eq!(0, *commits.lock().expect("commits"));
 }
 
 /// Provider-confirmed commit states survive cleanup and ownership transfer.
