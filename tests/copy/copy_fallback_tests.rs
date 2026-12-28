@@ -1138,7 +1138,10 @@ fn test_sync_copy_commit_skip_preserves_abort_publication_state_without_deadline
         let source = failure.error().source().expect("commit source should be preserved");
         assert_eq!(
             std::io::ErrorKind::AlreadyExists,
-            source.downcast_ref::<std::io::Error>().expect("I/O commit source").kind()
+            source
+                .downcast_ref::<std::io::Error>()
+                .expect("I/O commit source")
+                .kind()
         );
         assert_eq!(
             CopyStats {

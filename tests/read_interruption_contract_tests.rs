@@ -758,7 +758,11 @@ fn test_direct_read_preserves_unsafe_payload_and_partial_buffer() {
     let mut reader = fs.open_reader(&path, ReadOptions::default()).expect("reader");
     let mut output = [0; 5];
     let error = reader.read_fully(&mut output).expect_err("unsafe interruption stops");
-    assert_eq!(TransferProgress::Exact(2), error.progress(), "aggregate progress includes the successful prefix");
+    assert_eq!(
+        TransferProgress::Exact(2),
+        error.progress(),
+        "aggregate progress includes the successful prefix"
+    );
     let outer = error.raw_io_error().expect("outer I/O error");
     assert_eq!(io::ErrorKind::Other, outer.kind());
     let failed_call = outer

@@ -128,13 +128,8 @@ fn mirror_error(case: MirrorCase) -> TransferError {
         ),
         TransferProgress::Exact(0),
     ));
-    let mirror = TransferError::mirror(
-        primary,
-        branch,
-        TransferProgress::Exact(0),
-        TransferProgress::Exact(0),
-    )
-    .expect("mirror has at least one cause");
+    let mirror = TransferError::mirror(primary, branch, TransferProgress::Exact(0), TransferProgress::Exact(0))
+        .expect("mirror has at least one cause");
     if matches!(case, MirrorCase::IoWrapped) {
         TransferError::from_io(std::io::Error::other(mirror), TransferProgress::Exact(0))
     } else {
@@ -634,7 +629,10 @@ fn test_write_all_mirror_classification_uses_only_the_primary_context() {
                 } else {
                     "/primary-context"
                 };
-                assert_eq!(Some(expected_path), primary_error.and_then(FsError::path).map(Path::as_str));
+                assert_eq!(
+                    Some(expected_path),
+                    primary_error.and_then(FsError::path).map(Path::as_str)
+                );
             } else {
                 assert_eq!(std::io::ErrorKind::PermissionDenied, primary.unwrap().kind());
             }

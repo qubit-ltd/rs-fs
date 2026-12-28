@@ -318,14 +318,12 @@ pub(in crate::copy) async fn finish_stream_copy(
                     target,
                 ));
             }
-            return Ok(
-                CopyOutcome::streamed_fallback(
-                    skipped_stats,
-                    crate::metadata::AchievedAtomicity::NonAtomic,
-                    false,
-                )
-                .with_unchanged(true),
-            );
+            return Ok(CopyOutcome::streamed_fallback(
+                skipped_stats,
+                crate::metadata::AchievedAtomicity::NonAtomic,
+                false,
+            )
+            .with_unchanged(true));
         }
         Err(failure) => {
             let (error, state) = failure.into_parts();

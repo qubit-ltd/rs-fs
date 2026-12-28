@@ -42,6 +42,16 @@ pub(crate) fn scan_sources<'a, T>(
 ///
 /// The traversal uses the same node budget and ordinary source ordering as
 /// [`scan_sources`], while treating each transfer mirror as one cause edge.
+///
+/// # Type Parameters
+/// - `T`: Value returned when the visitor finds a matching source.
+///
+/// # Parameters
+/// - `root`: First error node to inspect.
+/// - `visit`: Returns a value for a matching source, or `None` to continue.
+///
+/// # Returns
+/// The first visitor value, complete traversal, or exhausted traversal budget.
 pub(crate) fn scan_primary_sources<'a, T>(
     root: &'a (dyn Error + 'static),
     visit: impl FnMut(&'a (dyn Error + 'static)) -> Option<T>,
@@ -49,6 +59,19 @@ pub(crate) fn scan_primary_sources<'a, T>(
     scan_sources_with(root, visit, true)
 }
 
+/// Traverses error causes using the shared node budget and selected mirror
+/// policy.
+///
+/// # Type Parameters
+/// - `T`: Value returned when the visitor finds a matching source.
+///
+/// # Parameters
+/// - `root`: First error node to inspect.
+/// - `visit`: Returns a value for a matching source, or `None` to continue.
+/// - `primary_only`: Whether mirror errors contribute only their primary cause.
+///
+/// # Returns
+/// The first visitor value, complete traversal, or exhausted traversal budget.
 fn scan_sources_with<'a, T>(
     root: &'a (dyn Error + 'static),
     mut visit: impl FnMut(&'a (dyn Error + 'static)) -> Option<T>,
