@@ -125,30 +125,27 @@ impl StagedDirectory {
         &self.root
     }
 
-    /// Returns whether `candidate` is the staging root or a descendant by
-    /// path component. Text prefixes that end within a component do not match.
+    /// Returns whether `candidate` has the staging root's semantics and
+    /// absolute status and begins with all of its path components. Text
+    /// prefixes ending within a component do not match, and checking borrowed
+    /// components does not allocate or reparse either path.
     ///
     /// # Parameters
     /// - `candidate`: Path to check against this staging root.
     ///
     /// # Returns
-    /// `true` if the path has matching semantics and is the root or a component
-    /// descendant.
+    /// `true` if semantics and absolute status match and every root component
+    /// matches the corresponding candidate component.
     #[must_use]
     #[inline]
     pub fn contains_path(&self, candidate: &Path) -> bool {
-        if self.root.semantics() != candidate.semantics() {
+        if self.root.semantics() != candidate.semantics() || self.root.is_absolute() != candidate.is_absolute() {
             return false;
         }
-        if self.root == *candidate {
-            return true;
-        }
-        let root = self.root.as_str();
-        let candidate = candidate.as_str();
-        let Some(remainder) = candidate.strip_prefix(root) else {
-            return false;
-        };
-        root.ends_with('/') || remainder.starts_with('/')
+        let mut candidate_components = candidate.components();
+        self.root
+            .components()
+            .all(|root_component| candidate_components.next() == Some(root_component))
     }
 
     /// Records the provider version observed after validating this staged tree.

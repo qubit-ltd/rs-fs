@@ -32,6 +32,7 @@ use qubit_fs::metadata::StorageObservation;
 use qubit_fs::metadata::TreeEntryValidationState;
 use qubit_fs::metadata::TreePublishOptions;
 use qubit_fs::metadata::TreeValidationOptions;
+use qubit_fs::path::PathComponent;
 use qubit_fs::spi::ManagedFsTreeSpi;
 use qubit_fs::spi::PreparedFsTreePublish;
 use qubit_fs::spi::ProviderOperation;
@@ -78,7 +79,7 @@ impl ManagedFsTreeSpi for FakeTreeProvider {
 }
 
 macro_rules! run_staged {
-    ($staged:ident, $root:expr, $options:expr, $cleanup:expr, $body:block) => {{
+    (path $staged:ident, $root:expr, $options:expr, $cleanup:expr, $body:block) => {{
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let mut operation = manager
             .try_submit(OperationOptions::default(), move |operation_scope| {
@@ -91,7 +92,7 @@ macro_rules! run_staged {
                 let $staged = FakeTreeProvider
                     .commit_staged_directory(
                         reservation,
-                        Path::parse($root).unwrap(),
+                        $root,
                         $options,
                         Box::new($cleanup),
                     )
@@ -111,6 +112,9 @@ macro_rules! run_staged {
             .expect("manager should shut down");
         settlement
     }};
+    ($staged:ident, $root:literal, $options:expr, $cleanup:expr, $body:block) => {
+        run_staged!(path $staged, Path::parse($root).unwrap(), $options, $cleanup, $body)
+    };
 }
 
 #[test]
@@ -581,14 +585,56 @@ fn test_rejected_staging_commit_publishes_identity_before_cleanup_failure() {
 #[test]
 fn test_staged_path_prefix_checks_use_components() {
     run_staged!(
-        staged,
-        "/bucket/tree",
+        path staged,
+        Path::parse("/bucket/tree").unwrap(),
         TreeValidationOptions::default(),
         || Box::pin(async { Ok(()) }),
         {
             assert!(staged.contains_path(&Path::parse("/bucket/tree").unwrap()));
             assert!(staged.contains_path(&Path::parse("/bucket/tree/child").unwrap()));
             assert!(!staged.contains_path(&Path::parse("/bucket/treehouse").unwrap()));
+            assert!(!staged.contains_path(&Path::parse("bucket/tree/child").unwrap()));
+        }
+    );
+
+    run_staged!(
+        path staged,
+        Path::parse_literal("stage/").unwrap(),
+        TreeValidationOptions::default(),
+        || Box::pin(async { Ok(()) }),
+        {
+            let child = staged.root().child(&PathComponent::parse("x").unwrap());
+            assert_eq!("stage//x", child.as_str());
+            assert!(staged.contains_path(staged.root()));
+            assert!(staged.contains_path(&child));
+            assert!(!staged.contains_path(&Path::parse_literal("stage/x").unwrap()));
+            assert!(!staged.contains_path(&Path::parse("stage/").unwrap()));
+        }
+    );
+
+    run_staged!(
+        path staged,
+        Path::root(),
+        TreeValidationOptions::default(),
+        || Box::pin(async { Ok(()) }),
+        {
+            assert!(staged.contains_path(staged.root()));
+            assert!(staged.contains_path(&Path::parse("/absolute/child").unwrap()));
+            assert!(!staged.contains_path(&Path::parse("relative/child").unwrap()));
+        }
+    );
+
+    run_staged!(
+        path staged,
+        Path::parse("relative/stage").unwrap(),
+        TreeValidationOptions::default(),
+        || Box::pin(async { Ok(()) }),
+        {
+            assert!(staged.contains_path(staged.root()));
+            assert!(staged.contains_path(&Path::parse("relative/stage/child").unwrap()));
+            assert!(!staged.contains_path(&Path::parse("relative/stagehouse").unwrap()));
+            assert!(!staged.contains_path(&Path::parse("/relative/stage/child").unwrap()));
+            assert!(!staged.contains_path(&Path::parse_literal("relative/stage/child").unwrap()));
         }
     );
 }
