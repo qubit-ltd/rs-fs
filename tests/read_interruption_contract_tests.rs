@@ -758,29 +758,58 @@ fn test_direct_read_preserves_unsafe_payload_and_partial_buffer() {
     let mut reader = fs.open_reader(&path, ReadOptions::default()).expect("reader");
     let mut output = [0; 5];
     let error = reader.read_fully(&mut output).expect_err("unsafe interruption stops");
-    assert_eq!(io::ErrorKind::Other, error.kind());
-    let typed = fs_error_source(&error);
-    assert_eq!(FsErrorKind::Interrupted, typed.kind());
-    assert_eq!(Some(FsEffectState::Applied), typed.effect_state());
-    assert_eq!(b"ab", &output[..2]);
-    assert_eq!(2, calls.load_seq_cst());
-
-    let (fs, calls) = filesystem([
-        Step::TypedInterrupted(TypedEffect::State(FsEffectState::Applied)),
-        Step::Data(b"after"),
-        Step::Eof,
-    ]);
-    let mut reader = fs.open_reader(&path, ReadOptions::default()).expect("reader");
-    let error = reader.read(&mut output).expect_err("unsafe interruption");
-    assert_eq!(io::ErrorKind::Other, error.kind());
-    let typed = fs_error_source(&error);
+    assert_eq!(TransferProgress::Exact(2), error.progress(), "aggregate progress includes the successful prefix");
+    let outer = error.raw_io_error().expect("outer I/O error");
+    assert_eq!(io::ErrorKind::Other, outer.kind());
+    let failed_call = outer
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<TransferError>())
+        .expect("outer Other payload is the original failed-call transfer error");
+    assert_eq!(TransferProgress::Exact(0), failed_call.progress());
+    let typed = failed_call
+        .raw_io_error()
+        .and_then(io::Error::get_ref)
+        .and_then(|source| source.downcast_ref::<FsError>())
+        .expect("failed-call transfer error retains the typed filesystem error");
     assert_eq!(FsErrorKind::Interrupted, typed.kind());
     assert_eq!(Some(FsEffectState::Applied), typed.effect_state());
     assert_eq!(FsOperation::Read, typed.operation());
     assert_eq!(Some(&path), typed.path());
     assert_eq!(Some(PROVIDER_ID), typed.provider());
     assert!(Error::source(typed).is_some_and(|source| source.is::<SourceMarker>()));
-    assert_eq!(1, calls.load_seq_cst());
+    assert_eq!(b"ab", &output[..2]);
+    assert_eq!(2, calls.load_seq_cst());
+
+    let (fs, calls) = filesystem([
+        Step::Data(b"ab"),
+        Step::TypedInterrupted(TypedEffect::State(FsEffectState::Applied)),
+        Step::Data(b"after"),
+        Step::Eof,
+    ]);
+    let mut reader = fs.open_reader(&path, ReadOptions::default()).expect("reader");
+    assert_eq!(2, reader.read(&mut output).expect("successful prefix read"));
+    let error = reader.read(&mut output).expect_err("unsafe interruption");
+    assert_eq!(TransferProgress::Exact(0), error.progress());
+    let outer = error.raw_io_error().expect("outer I/O error");
+    assert_eq!(io::ErrorKind::Other, outer.kind());
+    let failed_call = outer
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<TransferError>())
+        .expect("outer Other payload is the original failed-call transfer error");
+    assert_eq!(TransferProgress::Exact(0), failed_call.progress());
+    let typed = failed_call
+        .raw_io_error()
+        .and_then(io::Error::get_ref)
+        .and_then(|source| source.downcast_ref::<FsError>())
+        .expect("failed-call transfer error retains the typed filesystem error");
+    assert_eq!(FsErrorKind::Interrupted, typed.kind());
+    assert_eq!(Some(FsEffectState::Applied), typed.effect_state());
+    assert_eq!(FsOperation::Read, typed.operation());
+    assert_eq!(Some(&path), typed.path());
+    assert_eq!(Some(PROVIDER_ID), typed.provider());
+    assert!(Error::source(typed).is_some_and(|source| source.is::<SourceMarker>()));
+    assert_eq!(b"ab", &output[..2]);
+    assert_eq!(2, calls.load_seq_cst());
 }
 
 #[test]

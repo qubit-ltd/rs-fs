@@ -556,11 +556,33 @@ For synchronous `FileReader` reads, ordinary interruptions and typed
 `FsErrorKind::Interrupted` errors with no effect evidence or
 `FsEffectState::Unchanged` may be retried by aggregate reads. If a typed
 interruption reports `Applied`, `PartiallyApplied`, or `Indeterminate`, the
-reader returns outer `io::ErrorKind::Other` with the original `FsError` as its
-direct payload, including its source and context. Inspect that payload and its
-effect before deciding what to do; do not retry solely because its inner kind
-is `Interrupted`. A failed aggregate read may already have written a prefix
-into the destination buffer; the reader does not roll it back.
+reader returns outer `io::ErrorKind::Other`. Its direct payload is the original
+failed-call `TransferError`; that transfer error's raw I/O error contains the
+original `FsError`, including its source and operation, path, and provider
+context. Inspect the layers in this order, then read the effect:
+
+```rust
+let outer_io = error.raw_io_error().expect("outer I/O error");
+assert_eq!(io::ErrorKind::Other, outer_io.kind());
+let failed_call = outer_io
+    .get_ref()
+    .and_then(|source| source.downcast_ref::<TransferError>())
+    .expect("original failed-call transfer error");
+let typed = failed_call
+    .raw_io_error()
+    .and_then(io::Error::get_ref)
+    .and_then(|source| source.downcast_ref::<FsError>())
+    .expect("original typed filesystem error");
+assert_eq!(FsErrorKind::Interrupted, typed.kind());
+let effect = typed.effect_state();
+```
+
+The failed-call `TransferError` retains the provider call's progress and
+`FsError` source/context. The aggregate error's progress can also include a
+prefix read successfully before that failed call. Do not retry solely because
+the typed error's kind is `Interrupted`. A failed aggregate read may already
+have written a prefix into the destination buffer; the reader does not roll it
+back.
 
 Direct `FileWriter` and `AsyncFileWriter` users can inspect
 `has_confirmed_publication()` and `cleanup_state()` separately from `state()`.

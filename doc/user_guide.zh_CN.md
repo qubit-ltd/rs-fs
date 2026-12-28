@@ -478,9 +478,29 @@ write/copy 归为 `Indeterminate`。打开步骤已生效不代表整文件已�
 同步 `FileReader` 读取中，普通中断以及未提供 effect 证据或明确为
 `FsEffectState::Unchanged` 的类型化 `FsErrorKind::Interrupted`，可由聚合读取重试。
 若类型化中断报告 `Applied`、`PartiallyApplied` 或 `Indeterminate`，reader 会将外层
-错误类别设为 `io::ErrorKind::Other`，并把原始 `FsError` 直接保留为 payload，其中包括
-source 和上下文。应检查该 payload 及其 effect 后再决定如何处理；不能只因内部 kind
-是 `Interrupted` 就重试。聚合读取失败前可能已向目标缓冲区写入部分数据；reader 不会回滚这些字节。
+错误类别设为 `io::ErrorKind::Other`。它的直接 payload 是原始失败调用的 `TransferError`；该
+transfer error 的 raw I/O error 中再包含原始 `FsError`，保留 source、操作、路径和 provider
+上下文。按以下顺序检查各层，再读取 effect：
+
+```rust
+let outer_io = error.raw_io_error().expect("外层 I/O 错误");
+assert_eq!(io::ErrorKind::Other, outer_io.kind());
+let failed_call = outer_io
+    .get_ref()
+    .and_then(|source| source.downcast_ref::<TransferError>())
+    .expect("原始失败调用的 transfer error");
+let typed = failed_call
+    .raw_io_error()
+    .and_then(io::Error::get_ref)
+    .and_then(|source| source.downcast_ref::<FsError>())
+    .expect("原始类型化文件系统错误");
+assert_eq!(FsErrorKind::Interrupted, typed.kind());
+let effect = typed.effect_state();
+```
+
+失败调用的 `TransferError` 保留 provider 调用进度和 `FsError` 的 source/上下文。聚合错误的
+进度还可能包含失败调用之前已成功读取的前缀。不能只因类型化错误的 kind 是 `Interrupted` 就重试。
+聚合读取失败前可能已向目标缓冲区写入部分数据；reader 不会回滚这些字节。
 
 直接使用 `FileWriter` 或 `AsyncFileWriter` 时，可分别查看 `state()`、
 `has_confirmed_publication()` 和 `cleanup_state()`。发布访问器记录本会话曾有过的明确发布证据；
