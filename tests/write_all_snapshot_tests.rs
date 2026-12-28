@@ -58,6 +58,88 @@ enum WriteStep {
     Accept(usize),
     Interrupted,
     TypedInterrupted(FsEffectState),
+    Mirror(MirrorCase),
+}
+
+#[derive(Clone, Copy)]
+enum MirrorCase {
+    BranchTyped,
+    PrimaryAndBranchTyped,
+    Nested,
+    IoWrapped,
+    BranchOnly,
+}
+
+fn mirror_error(case: MirrorCase) -> TransferError {
+    let typed = |kind, path: &str, provider: &str, effect| {
+        FsError::new(kind, FsOperation::Write, "typed mirror cause")
+            .with_path(Path::parse(path).expect("mirror path"))
+            .with_provider(provider)
+            .with_effect_state(effect)
+            .into_io_error()
+    };
+    let primary = match case {
+        MirrorCase::PrimaryAndBranchTyped => Some(TransferError::from_io(
+            typed(
+                FsErrorKind::PermissionDenied,
+                "/primary-context",
+                "primary-provider",
+                FsEffectState::Unchanged,
+            ),
+            TransferProgress::Exact(0),
+        )),
+        MirrorCase::Nested => Some(
+            TransferError::mirror(
+                Some(TransferError::from_io(
+                    typed(
+                        FsErrorKind::PermissionDenied,
+                        "/nested-primary",
+                        "nested-primary-provider",
+                        FsEffectState::Unchanged,
+                    ),
+                    TransferProgress::Exact(0),
+                )),
+                Some(TransferError::from_io(
+                    typed(
+                        FsErrorKind::QuotaExceeded,
+                        "/nested-branch",
+                        "nested-branch-provider",
+                        FsEffectState::Applied,
+                    ),
+                    TransferProgress::Exact(0),
+                )),
+                TransferProgress::Exact(0),
+                TransferProgress::Exact(0),
+            )
+            .expect("nested mirror has causes"),
+        ),
+        MirrorCase::BranchOnly => None,
+        MirrorCase::BranchTyped | MirrorCase::IoWrapped => Some(TransferError::from_io(
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            TransferProgress::Exact(0),
+        )),
+    };
+    let branch = Some(TransferError::from_io(
+        typed(
+            FsErrorKind::QuotaExceeded,
+            "/branch-context",
+            "branch-provider",
+            FsEffectState::Applied,
+        ),
+        TransferProgress::Exact(0),
+    ));
+    let mirror = TransferError::mirror(
+        primary,
+        branch,
+        TransferProgress::Exact(0),
+        TransferProgress::Exact(0),
+    )
+    .expect("mirror has at least one cause");
+    if matches!(case, MirrorCase::IoWrapped) {
+        TransferError::from_io(std::io::Error::other(mirror), TransferProgress::Exact(0))
+    } else {
+        mirror
+    }
 }
 
 struct InterruptedProvider {
@@ -102,6 +184,7 @@ impl Output for InterruptedWriter {
                 .into_io_error(),
                 TransferProgress::Exact(0),
             )),
+            WriteStep::Mirror(case) => Err(mirror_error(case)),
         }
     }
     fn flush(&mut self) -> TransferResult<()> {
@@ -468,6 +551,104 @@ fn test_write_all_zero_progress_empty_payload_is_successful() {
     assert_eq!(0, *writes.lock().expect("writes"));
     assert_eq!(1, *commits.lock().expect("commits"));
     assert_eq!(0, *aborts.lock().expect("aborts"));
+}
+
+#[test]
+fn test_write_all_mirror_classification_uses_only_the_primary_context() {
+    for (case, expected_kind, expected_path, expected_provider, expected_effect) in [
+        (
+            MirrorCase::BranchTyped,
+            FsErrorKind::PermissionDenied,
+            "/target",
+            "interrupted",
+            None,
+        ),
+        (
+            MirrorCase::PrimaryAndBranchTyped,
+            FsErrorKind::PermissionDenied,
+            "/primary-context",
+            "primary-provider",
+            Some(FsEffectState::Unchanged),
+        ),
+        (
+            MirrorCase::IoWrapped,
+            FsErrorKind::PermissionDenied,
+            "/target",
+            "interrupted",
+            None,
+        ),
+        (
+            MirrorCase::Nested,
+            FsErrorKind::PermissionDenied,
+            "/nested-primary",
+            "nested-primary-provider",
+            Some(FsEffectState::Unchanged),
+        ),
+        (
+            MirrorCase::BranchOnly,
+            FsErrorKind::QuotaExceeded,
+            "/branch-context",
+            "branch-provider",
+            Some(FsEffectState::Applied),
+        ),
+    ] {
+        let (filesystem, _, _, _) = interrupted_filesystem(vec![WriteStep::Mirror(case)]);
+        let failure = filesystem
+            .write_all(&Path::parse("/target").expect("path"), b"data", WriteOptions::default())
+            .expect_err("mirror write fails");
+
+        assert_eq!(expected_kind, failure.error().kind());
+        assert_eq!(Some(expected_path), failure.error().path().map(Path::as_str));
+        assert_eq!(Some(expected_provider), failure.error().provider());
+        assert_eq!(expected_effect, failure.error().effect_state());
+
+        let transfer = failure
+            .error()
+            .source()
+            .and_then(|source| source.downcast_ref::<TransferError>())
+            .expect("complete transfer error remains the source");
+        let mirror = match transfer {
+            TransferError::Mirror { .. } => transfer,
+            TransferError::Io { cause, .. } => cause
+                .get_ref()
+                .and_then(|source| source.downcast_ref::<TransferError>())
+                .expect("I/O payload retains wrapped mirror"),
+            _ => panic!("expected mirror transfer source"),
+        };
+        let primary = mirror.primary_error();
+        let branch = mirror.branch_error().expect("branch diagnostic retained");
+        assert_eq!(
+            (!matches!(case, MirrorCase::BranchOnly)).then_some(TransferProgress::Exact(0)),
+            primary.map(TransferError::progress),
+        );
+        assert_eq!(TransferProgress::Exact(0), branch.progress());
+        if !matches!(case, MirrorCase::BranchOnly) {
+            let primary_error = primary
+                .and_then(TransferError::raw_io_error)
+                .and_then(std::io::Error::get_ref)
+                .and_then(|source| source.downcast_ref::<FsError>());
+            if matches!(case, MirrorCase::PrimaryAndBranchTyped | MirrorCase::Nested) {
+                assert_eq!(Some(FsErrorKind::PermissionDenied), primary_error.map(FsError::kind));
+                let expected_path = if matches!(case, MirrorCase::Nested) {
+                    "/nested-primary"
+                } else {
+                    "/primary-context"
+                };
+                assert_eq!(Some(expected_path), primary_error.and_then(FsError::path).map(Path::as_str));
+            } else {
+                assert_eq!(std::io::ErrorKind::PermissionDenied, primary.unwrap().kind());
+            }
+        }
+        let branch_error = branch
+            .raw_io_error()
+            .and_then(std::io::Error::get_ref)
+            .and_then(|source| source.downcast_ref::<FsError>())
+            .expect("typed branch diagnostic retained");
+        assert_eq!(FsErrorKind::QuotaExceeded, branch_error.kind());
+        assert_eq!(Some("/branch-context"), branch_error.path().map(Path::as_str));
+        assert_eq!(Some("branch-provider"), branch_error.provider());
+        assert_eq!(Some(FsEffectState::Applied), branch_error.effect_state());
+    }
 }
 
 #[test]

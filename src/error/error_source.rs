@@ -33,7 +33,26 @@ pub(crate) const SOURCE_BUDGET: usize = 64;
 /// The first visitor value, complete traversal, or exhausted traversal budget.
 pub(crate) fn scan_sources<'a, T>(
     root: &'a (dyn Error + 'static),
+    visit: impl FnMut(&'a (dyn Error + 'static)) -> Option<T>,
+) -> SourceScan<T> {
+    scan_sources_with(root, visit, false)
+}
+
+/// Visits one cause path, choosing a mirror's primary cause before its branch.
+///
+/// The traversal uses the same node budget and ordinary source ordering as
+/// [`scan_sources`], while treating each transfer mirror as one cause edge.
+pub(crate) fn scan_primary_sources<'a, T>(
+    root: &'a (dyn Error + 'static),
+    visit: impl FnMut(&'a (dyn Error + 'static)) -> Option<T>,
+) -> SourceScan<T> {
+    scan_sources_with(root, visit, true)
+}
+
+fn scan_sources_with<'a, T>(
+    root: &'a (dyn Error + 'static),
     mut visit: impl FnMut(&'a (dyn Error + 'static)) -> Option<T>,
+    primary_only: bool,
 ) -> SourceScan<T> {
     let mut pending = vec![root];
     let mut inspected = 0;
@@ -45,7 +64,7 @@ pub(crate) fn scan_sources<'a, T>(
         if let Some(value) = visit(error) {
             return SourceScan::Found(value);
         }
-        push_sources(error, &mut pending);
+        push_sources(error, &mut pending, primary_only);
     }
     SourceScan::End
 }
@@ -55,8 +74,18 @@ pub(crate) fn scan_sources<'a, T>(
 /// # Parameters
 /// - `error`: Error whose direct causes are added to the pending stack.
 /// - `pending`: Stack receiving causes in reverse visitation order.
-fn push_sources<'a>(error: &'a (dyn Error + 'static), pending: &mut Vec<&'a (dyn Error + 'static)>) {
+fn push_sources<'a>(
+    error: &'a (dyn Error + 'static),
+    pending: &mut Vec<&'a (dyn Error + 'static)>,
+    primary_only: bool,
+) {
     if let Some(transfer) = error.downcast_ref::<TransferError>() {
+        if primary_only && matches!(transfer, TransferError::Mirror { .. }) {
+            if let Some(cause) = transfer.primary_error().or_else(|| transfer.branch_error()) {
+                pending.push(cause);
+            }
+            return;
+        }
         if let Some(branch) = transfer.branch_error() {
             pending.push(branch);
         }
