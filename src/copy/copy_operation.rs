@@ -450,10 +450,10 @@ impl<'a> CopyOperation<'a> {
                         ..CopyStats::default()
                     };
                     let abort_state = from_writer_state(writer.state());
-                    if let Some(error) = self.deadline_error() {
+                    if abort_state != CopyFailureState::Unchanged {
                         return Err(self.failure(error, abort_state, stats, None));
                     }
-                    if abort_state != CopyFailureState::Unchanged {
+                    if let Some(error) = self.deadline_error() {
                         return Err(self.failure(error, abort_state, stats, None));
                     }
                     return Ok(
@@ -703,6 +703,7 @@ mod tests {
         static NOW: Cell<Option<Instant>> = const { Cell::new(None) };
         static ADVANCE_ON_FLUSH: Cell<bool> = const { Cell::new(false) };
         static ADVANCE_ON_COMMIT: Cell<bool> = const { Cell::new(false) };
+        static ADVANCE_ON_ABORT: Cell<bool> = const { Cell::new(false) };
         static WRITE_MODE: Cell<u8> = const { Cell::new(0) };
         static WRITE_CALLS: Cell<usize> = const { Cell::new(0) };
         static FLUSH_CALLS: Cell<usize> = const { Cell::new(0) };
@@ -885,10 +886,11 @@ mod tests {
             if (SKIP_AFTER_COMMIT_NOT_PUBLISHED..=SKIP_AFTER_COMMIT_INDETERMINATE).contains(&SKIP_STAGE.with(Cell::get))
             {
                 return Err(SpiWriteFailure::new(
-                    FsError::new(
+                    FsError::with_source(
                         FsErrorKind::AlreadyExists,
                         FsOperation::CommitWriter,
                         "injected conflict",
+                        IoError::other("identifiable commit source"),
                     ),
                     WriteFailureState::RetryableNotPublished,
                 ));
@@ -910,7 +912,7 @@ mod tests {
         fn abort(&mut self) -> FsResult<WriteAbortOutcome> {
             ABORT_CALLS.with(|calls| calls.set(calls.get() + 1));
             let mode = SKIP_STAGE.with(Cell::get);
-            if (SKIP_AFTER_COMMIT_NOT_PUBLISHED..=SKIP_AFTER_COMMIT_INDETERMINATE).contains(&mode) {
+            if ADVANCE_ON_ABORT.with(Cell::get) {
                 advance_clock();
             }
             Ok(match mode {
@@ -1101,15 +1103,23 @@ mod tests {
     #[test]
     fn test_copy_skip_deadline_after_commit_abort_with_controlled_clock() {
         for (stage, expected_state) in [
-            (SKIP_AFTER_COMMIT_NOT_PUBLISHED, CopyFailureState::Unchanged),
             (SKIP_AFTER_COMMIT_PUBLISHED, CopyFailureState::Published),
             (SKIP_AFTER_COMMIT_INDETERMINATE, CopyFailureState::Indeterminate),
         ] {
+            ADVANCE_ON_ABORT.with(|advance| advance.set(true));
             let failure = skip_operation(stage)
                 .execute()
-                .expect_err("deadline after commit conflict cleanup must fail");
+                .expect_err("commit conflict must survive an expired successful abort");
+            ADVANCE_ON_ABORT.with(|advance| advance.set(false));
 
-            assert_eq!(FsErrorKind::ResourceLimitExceeded, failure.error().kind());
+            assert_eq!(FsErrorKind::AlreadyExists, failure.error().kind());
+            assert!(failure.error().to_string().contains("injected conflict"));
+            assert_eq!(
+                Some("identifiable commit source"),
+                std::error::Error::source(failure.error())
+                    .map(ToString::to_string)
+                    .as_deref(),
+            );
             assert_eq!(expected_state, failure.state());
             assert_eq!(1, failure.partial_stats().skipped);
             assert_eq!(1, OPEN_WRITER_CALLS.with(Cell::get));
@@ -1117,5 +1127,24 @@ mod tests {
             assert_eq!(1, ABORT_CALLS.with(Cell::get));
             assert!(!failure.has_recovery());
         }
+
+        ADVANCE_ON_ABORT.with(|advance| advance.set(true));
+        let expired = skip_operation(SKIP_AFTER_COMMIT_NOT_PUBLISHED)
+            .execute()
+            .expect_err("expired unchanged abort must fail");
+        ADVANCE_ON_ABORT.with(|advance| advance.set(false));
+        assert_eq!(FsErrorKind::ResourceLimitExceeded, expired.error().kind());
+        assert_eq!(CopyFailureState::Unchanged, expired.state());
+        assert_eq!(1, expired.partial_stats().skipped);
+        assert_eq!(1, ABORT_CALLS.with(Cell::get));
+        assert!(!expired.has_recovery());
+
+        let skipped = skip_operation(SKIP_AFTER_COMMIT_NOT_PUBLISHED)
+            .execute()
+            .expect("non-expired unchanged abort should skip");
+        assert_eq!(1, skipped.stats().skipped);
+        assert_eq!(1, OPEN_WRITER_CALLS.with(Cell::get));
+        assert_eq!(1, COMMIT_CALLS.with(Cell::get));
+        assert_eq!(1, ABORT_CALLS.with(Cell::get));
     }
 }
