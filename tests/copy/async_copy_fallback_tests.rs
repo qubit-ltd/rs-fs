@@ -318,7 +318,14 @@ fn test_async_copy_commit_skip_preserves_abort_publication_state_without_deadlin
             },
             failure.state()
         );
-        assert_eq!(1, failure.partial_stats().skipped);
+        assert_eq!(
+            CopyStats {
+                bytes: 5,
+                failed: 1,
+                ..CopyStats::default()
+            },
+            *failure.partial_stats()
+        );
         assert!(!operation.has_recovery());
     }
 }
