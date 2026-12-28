@@ -299,6 +299,9 @@ pub(in crate::copy) async fn finish_stream_copy(
                 skipped: 1,
                 ..CopyStats::default()
             };
+            if state != CopyFailureState::Unchanged {
+                return Err(filesystem.contextual_copy_failure(error, state, stats, source, target));
+            }
             if deadline.expired() {
                 return Err(filesystem.contextual_copy_failure(
                     budget_error(source, target),
@@ -307,9 +310,6 @@ pub(in crate::copy) async fn finish_stream_copy(
                     source,
                     target,
                 ));
-            }
-            if state != CopyFailureState::Unchanged {
-                return Err(filesystem.contextual_copy_failure(error, state, stats, source, target));
             }
             return Ok(
                 CopyOutcome::streamed_fallback(stats, crate::metadata::AchievedAtomicity::NonAtomic, false)

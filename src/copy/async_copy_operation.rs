@@ -787,10 +787,17 @@ mod tests {
                     yielded = true;
                     return Poll::Pending;
                 }
-                advance_clock();
+                if !skip {
+                    advance_clock();
+                }
                 Poll::Ready(if skip {
                     Err(WriteFailure::new(
-                        FsError::new(FsErrorKind::AlreadyExists, FsOperation::CommitWriter, "skip conflict"),
+                        FsError::with_source(
+                            FsErrorKind::AlreadyExists,
+                            FsOperation::CommitWriter,
+                            "skip conflict",
+                            std::io::Error::other("identifiable async commit source"),
+                        ),
                         WriteFailureState::RetryableNotPublished,
                     ))
                 } else if fail {
@@ -810,10 +817,14 @@ mod tests {
             let this = self.get_mut();
             this.calls.aborts.seq_cst().fetch_add(1);
             let outcome = this.abort_outcome;
-            Box::pin(async move {
-                advance_clock();
-                Ok(outcome)
-            })
+            let mut yielded = false;
+            Box::pin(std::future::poll_fn(move |_| {
+                if !yielded {
+                    yielded = true;
+                    return Poll::Pending;
+                }
+                Poll::Ready(Ok(outcome))
+            }))
         }
     }
 
@@ -886,6 +897,15 @@ mod tests {
     }
 
     fn skip_operation(skip_open: bool, abort_outcome: WriteAbortOutcome, with_deadline: bool) -> AsyncCopyOperation {
+        skip_operation_with_calls(skip_open, abort_outcome, with_deadline).0
+    }
+
+    fn skip_operation_with_calls(
+        skip_open: bool,
+        abort_outcome: WriteAbortOutcome,
+        with_deadline: bool,
+    ) -> (AsyncCopyOperation, Arc<StageCalls>) {
+        let calls = Arc::new(StageCalls::default());
         let file_system = crate::AsyncFileSystem::from_spi(StageSpi {
             suspend_at: SuspendAt::Commit,
             fail_commit: false,
@@ -897,7 +917,7 @@ mod tests {
             write_pending_once: false,
             write_zero: false,
             write_error: false,
-            calls: Arc::new(StageCalls::default()),
+            calls: calls.clone(),
         })
         .expect("valid async filesystem");
         let start = Instant::now();
@@ -916,7 +936,7 @@ mod tests {
         if with_deadline {
             operation.deadline = CopyDeadline::new(Some(Duration::from_secs(1)), test_now);
         }
-        operation
+        (operation, calls)
     }
 
     #[test]
@@ -1001,31 +1021,86 @@ mod tests {
 
     #[test]
     fn test_async_copy_deadline_after_skip_abort_keeps_abort_publication_state() {
-        for abort_outcome in [WriteAbortOutcome::Published, WriteAbortOutcome::Indeterminate] {
-            let mut operation = skip_operation(false, abort_outcome, true);
+        for (abort_outcome, expected_state) in [
+            (WriteAbortOutcome::Published, CopyFailureState::Published),
+            (WriteAbortOutcome::Indeterminate, CopyFailureState::Indeterminate),
+        ] {
+            let (mut operation, calls) = skip_operation_with_calls(false, abort_outcome, true);
             let mut future = Box::pin(operation.execute());
             let mut context = Context::from_waker(Waker::noop());
+            assert!(future.as_mut().poll(&mut context).is_pending(), "commit must suspend first");
             assert!(
                 future.as_mut().poll(&mut context).is_pending(),
-                "commit must suspend first"
+                "abort must suspend after commit conflict"
             );
+            assert_eq!(1, calls.commits.load_seq_cst());
+            assert_eq!(1, calls.aborts.load_seq_cst());
             advance_clock();
             let failure = match future.as_mut().poll(&mut context) {
                 Poll::Ready(Err(failure)) => failure,
-                _ => panic!("expired skipped commit must fail"),
+                _ => panic!("expired abort must preserve commit conflict"),
             };
             drop(future);
+
+            assert_eq!(FsErrorKind::AlreadyExists, failure.error().kind());
+            assert!(failure.error().to_string().contains("skip conflict"));
             assert_eq!(
-                if abort_outcome == WriteAbortOutcome::Published {
-                    CopyFailureState::Published
-                } else {
-                    CopyFailureState::Indeterminate
-                },
-                failure.state(),
+                Some("identifiable async commit source"),
+                std::error::Error::source(failure.error()).map(ToString::to_string).as_deref(),
             );
+            assert_eq!(expected_state, failure.state());
             assert_eq!(1, failure.partial_stats().skipped);
             assert!(!operation.has_recovery());
+            assert_eq!(1, calls.commits.load_seq_cst());
+            assert_eq!(1, calls.aborts.load_seq_cst());
+
+            let snapshot = (failure.state(), *failure.partial_stats());
+            let mut repeated = Box::pin(operation.execute());
+            let repeated_failure = match repeated.as_mut().poll(&mut context) {
+                Poll::Ready(Err(failure)) => failure,
+                _ => panic!("repeated execution must return the stored failure snapshot"),
+            };
+            assert_eq!(FsErrorKind::InvalidState, repeated_failure.error().kind());
+            assert_eq!(
+                snapshot,
+                (repeated_failure.state(), *repeated_failure.partial_stats())
+            );
+            assert_eq!(1, calls.commits.load_seq_cst());
+            assert_eq!(1, calls.aborts.load_seq_cst());
         }
+
+        let (mut operation, calls) = skip_operation_with_calls(false, WriteAbortOutcome::NotPublished, true);
+        let mut future = Box::pin(operation.execute());
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(future.as_mut().poll(&mut context).is_pending());
+        assert!(future.as_mut().poll(&mut context).is_pending());
+        advance_clock();
+        let failure = match future.as_mut().poll(&mut context) {
+            Poll::Ready(Err(failure)) => failure,
+            _ => panic!("expired unchanged abort must fail"),
+        };
+        drop(future);
+        assert_eq!(FsErrorKind::ResourceLimitExceeded, failure.error().kind());
+        assert_eq!(CopyFailureState::Unchanged, failure.state());
+        assert_eq!(1, failure.partial_stats().skipped);
+        assert!(!operation.has_recovery());
+        assert_eq!(1, calls.commits.load_seq_cst());
+        assert_eq!(1, calls.aborts.load_seq_cst());
+
+        let (mut operation, calls) = skip_operation_with_calls(false, WriteAbortOutcome::NotPublished, true);
+        let mut future = Box::pin(operation.execute());
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(future.as_mut().poll(&mut context).is_pending());
+        assert!(future.as_mut().poll(&mut context).is_pending());
+        let outcome = match future.as_mut().poll(&mut context) {
+            Poll::Ready(Ok(outcome)) => outcome,
+            _ => panic!("non-expired unchanged abort must skip"),
+        };
+        drop(future);
+        assert_eq!(1, outcome.stats().skipped);
+        assert!(!operation.has_recovery());
+        assert_eq!(1, calls.commits.load_seq_cst());
+        assert_eq!(1, calls.aborts.load_seq_cst());
     }
 
     #[test]
