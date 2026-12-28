@@ -19,7 +19,7 @@ use qubit_io::TransferError;
 use crate::error::FsEffectState;
 use crate::error::FsErrorKind;
 use crate::error::FsOperation;
-use crate::error::error_source::scan_sources;
+use crate::error::error_source::scan_primary_sources;
 use crate::error::source_scan::SourceScan;
 use crate::metadata::FileSystemCapability;
 use crate::path::Path;
@@ -241,7 +241,7 @@ impl FsError {
     /// # Returns
     /// The first embedded filesystem error, if one is present.
     fn find_transfer_source(error: &TransferError) -> Option<&Self> {
-        match scan_sources(error, |cause| cause.downcast_ref::<Self>()) {
+        match scan_primary_sources(error, |cause| cause.downcast_ref::<Self>()) {
             SourceScan::Found(source) => Some(source),
             SourceScan::End | SourceScan::BudgetExhausted => None,
         }
@@ -255,7 +255,14 @@ impl FsError {
     /// # Returns
     /// The first I/O error kind, if one is found within the traversal budget.
     fn transfer_io_kind(error: &TransferError) -> Option<io::ErrorKind> {
-        match scan_sources(error, |cause| cause.downcast_ref::<io::Error>().map(io::Error::kind)) {
+        match scan_primary_sources(error, |cause| {
+            cause.downcast_ref::<io::Error>().and_then(|io_error| {
+                let wraps_transfer = io_error
+                    .get_ref()
+                    .is_some_and(|payload| payload.downcast_ref::<TransferError>().is_some());
+                (!wraps_transfer).then(|| io_error.kind())
+            })
+        }) {
             SourceScan::Found(kind) => Some(kind),
             SourceScan::End | SourceScan::BudgetExhausted => None,
         }
