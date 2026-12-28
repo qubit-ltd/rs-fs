@@ -1135,7 +1135,20 @@ fn test_sync_copy_commit_skip_preserves_abort_publication_state_without_deadline
 
         assert_eq!(FsErrorKind::AlreadyExists, failure.error().kind());
         assert_eq!(expected_state, failure.state());
-        assert_eq!(1, failure.partial_stats().skipped);
+        let source = failure.error().source().expect("commit source should be preserved");
+        assert_eq!(
+            std::io::ErrorKind::AlreadyExists,
+            source.downcast_ref::<std::io::Error>().expect("I/O commit source").kind()
+        );
+        assert_eq!(
+            CopyStats {
+                bytes: 5,
+                failed: 1,
+                ..CopyStats::default()
+            },
+            *failure.partial_stats()
+        );
+        assert!(!failure.has_recovery());
     }
 }
 

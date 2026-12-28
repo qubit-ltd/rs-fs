@@ -446,19 +446,25 @@ impl<'a> CopyOperation<'a> {
                         );
                         return Err(self.opened_writer_failure(error.with_cleanup_error(cleanup_error), writer));
                     }
-                    let stats = CopyStats {
+                    let skipped_stats = CopyStats {
                         skipped: 1,
                         ..CopyStats::default()
                     };
                     let abort_state = from_writer_state(writer.state());
                     if abort_state != CopyFailureState::Unchanged {
-                        return Err(self.failure(error, abort_state, stats, None));
+                        return Err(self.failure(
+                            error,
+                            abort_state,
+                            fallback_failure_stats(writer.written_bytes()),
+                            None,
+                        ));
                     }
                     if let Some(error) = self.deadline_error() {
-                        return Err(self.failure(error, abort_state, stats, None));
+                        return Err(self.failure(error, abort_state, skipped_stats, None));
                     }
                     return Ok(
-                        CopyOutcome::streamed_fallback(stats, AchievedAtomicity::NonAtomic, false).with_unchanged(true),
+                        CopyOutcome::streamed_fallback(skipped_stats, AchievedAtomicity::NonAtomic, false)
+                            .with_unchanged(true),
                     );
                 }
                 return Err(self.failure(
@@ -661,6 +667,7 @@ mod tests {
     use super::CopyOperation;
     use crate::copy::CopyFailureState;
     use crate::copy::CopyOptions;
+    use crate::copy::CopyStats;
     use crate::error::FsError;
     use crate::error::FsErrorKind;
     use crate::error::FsOperation;
@@ -1122,7 +1129,14 @@ mod tests {
                     .as_deref(),
             );
             assert_eq!(expected_state, failure.state());
-            assert_eq!(1, failure.partial_stats().skipped);
+            assert_eq!(
+                CopyStats {
+                    bytes: 1,
+                    failed: 1,
+                    ..CopyStats::default()
+                },
+                *failure.partial_stats()
+            );
             assert_eq!(1, OPEN_WRITER_CALLS.with(Cell::get));
             assert_eq!(1, COMMIT_CALLS.with(Cell::get));
             assert_eq!(1, ABORT_CALLS.with(Cell::get));
@@ -1136,14 +1150,26 @@ mod tests {
         ADVANCE_ON_ABORT.with(|advance| advance.set(false));
         assert_eq!(FsErrorKind::ResourceLimitExceeded, expired.error().kind());
         assert_eq!(CopyFailureState::Unchanged, expired.state());
-        assert_eq!(1, expired.partial_stats().skipped);
+        assert_eq!(
+            CopyStats {
+                skipped: 1,
+                ..CopyStats::default()
+            },
+            *expired.partial_stats()
+        );
         assert_eq!(1, ABORT_CALLS.with(Cell::get));
         assert!(!expired.has_recovery());
 
         let skipped = skip_operation(SKIP_AFTER_COMMIT_NOT_PUBLISHED)
             .execute()
             .expect("non-expired unchanged abort should skip");
-        assert_eq!(1, skipped.stats().skipped);
+        assert_eq!(
+            CopyStats {
+                skipped: 1,
+                ..CopyStats::default()
+            },
+            *skipped.stats()
+        );
         assert_eq!(1, OPEN_WRITER_CALLS.with(Cell::get));
         assert_eq!(1, COMMIT_CALLS.with(Cell::get));
         assert_eq!(1, ABORT_CALLS.with(Cell::get));

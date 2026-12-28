@@ -527,6 +527,7 @@ mod tests {
     use crate::copy::CopyConflictPolicy;
     use crate::copy::CopyFailureState;
     use crate::copy::CopyOptions;
+    use crate::copy::CopyStats;
     use crate::error::FsError;
     use crate::error::FsErrorKind;
     use crate::error::FsOperation;
@@ -1054,7 +1055,14 @@ mod tests {
                     .as_deref(),
             );
             assert_eq!(expected_state, failure.state());
-            assert_eq!(1, failure.partial_stats().skipped);
+            assert_eq!(
+                CopyStats {
+                    bytes: 1,
+                    failed: 1,
+                    ..CopyStats::default()
+                },
+                *failure.partial_stats()
+            );
             assert!(!operation.has_recovery());
             assert_eq!(1, calls.commits.load_seq_cst());
             assert_eq!(1, calls.aborts.load_seq_cst());
@@ -1084,7 +1092,13 @@ mod tests {
         drop(future);
         assert_eq!(FsErrorKind::ResourceLimitExceeded, failure.error().kind());
         assert_eq!(CopyFailureState::Unchanged, failure.state());
-        assert_eq!(1, failure.partial_stats().skipped);
+        assert_eq!(
+            CopyStats {
+                skipped: 1,
+                ..CopyStats::default()
+            },
+            *failure.partial_stats()
+        );
         assert!(!operation.has_recovery());
         assert_eq!(1, calls.commits.load_seq_cst());
         assert_eq!(1, calls.aborts.load_seq_cst());
@@ -1099,7 +1113,13 @@ mod tests {
             _ => panic!("non-expired unchanged abort must skip"),
         };
         drop(future);
-        assert_eq!(1, outcome.stats().skipped);
+        assert_eq!(
+            CopyStats {
+                skipped: 1,
+                ..CopyStats::default()
+            },
+            *outcome.stats()
+        );
         assert!(!operation.has_recovery());
         assert_eq!(1, calls.commits.load_seq_cst());
         assert_eq!(1, calls.aborts.load_seq_cst());

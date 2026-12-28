@@ -294,26 +294,37 @@ pub(in crate::copy) async fn finish_stream_copy(
                 ));
             }
             let state = from_writer_state(writer.state());
+            let bytes = writer.written_bytes();
             let _ = writer_slot.take();
-            let stats = CopyStats {
+            let skipped_stats = CopyStats {
                 skipped: 1,
                 ..CopyStats::default()
             };
             if state != CopyFailureState::Unchanged {
-                return Err(filesystem.contextual_copy_failure(error, state, stats, source, target));
+                return Err(filesystem.contextual_copy_failure(
+                    error,
+                    state,
+                    fallback_failure_stats(bytes),
+                    source,
+                    target,
+                ));
             }
             if deadline.expired() {
                 return Err(filesystem.contextual_copy_failure(
                     budget_error(source, target),
                     state,
-                    stats,
+                    skipped_stats,
                     source,
                     target,
                 ));
             }
             return Ok(
-                CopyOutcome::streamed_fallback(stats, crate::metadata::AchievedAtomicity::NonAtomic, false)
-                    .with_unchanged(true),
+                CopyOutcome::streamed_fallback(
+                    skipped_stats,
+                    crate::metadata::AchievedAtomicity::NonAtomic,
+                    false,
+                )
+                .with_unchanged(true),
             );
         }
         Err(failure) => {
