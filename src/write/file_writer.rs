@@ -569,6 +569,28 @@ impl Output for FileWriter {
                 Ok(value)
             }
             Err(error) => {
+                let (confirmed, mirrored) = match error.progress() {
+                    TransferProgress::Exact(count) | TransferProgress::AtLeast(count) => {
+                        let mirrored = match &error {
+                            TransferError::Mirror { mirrored, .. } => Some(match mirrored {
+                                TransferProgress::Exact(count) | TransferProgress::AtLeast(count) => *count,
+                            }),
+                            _ => None,
+                        };
+                        (count, mirrored)
+                    }
+                };
+                if confirmed <= count
+                    && mirrored.is_none_or(|value| value <= count)
+                    && let Err(accounting_error) = self.record_written_bytes(confirmed)
+                {
+                    self.state = WriterState::Indeterminate;
+                    let progress = error.progress();
+                    return Err(TransferError::from_io(
+                        IoError::new(accounting_error.kind(), error),
+                        progress,
+                    ));
+                }
                 if error.kind() == IoErrorKind::Interrupted {
                     if retryable_writer_interruption(&error) {
                         return Err(error);
