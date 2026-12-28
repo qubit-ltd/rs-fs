@@ -124,9 +124,11 @@ I/O，因此标记 unchanged。适配器可以注记纯路径／选项转换失�
 
 该规则仅用于打开阶段。提交继续保留 `RetryableNotPublished`、`NotPublished`、`Published`
 或 `Indeterminate` 等阶段状态；copy 还可表示部分发布。只有 `RetryableNotPublished` 才允许
-显式再次提交；`NotPublished` 是终态，只允许合法 abort。`Published` 不应重发，
-`Indeterminate` 需要核查。后续保证校验或清理失败，不能抹去已确认的发布。没有 writer 或
-清理成功均不能证明目标没有副作用。write/copy 失败不会触发隐式重试。
+显式再次提交；`NotPublished` 是终态，只允许对保留的 writer 执行 abort，以释放该 writer
+仍持有的会话或暂存资源。替换已有 `/report` 的暂存写入若在发布前失败，旧 `/report` 仍然
+完整；清理时不能按目标路径删除它。`Published` 不应重发，`Indeterminate` 需要核查。
+后续保证校验或清理失败，不能抹去已确认的发布。没有 writer 或清理成功均不能证明目标没有
+副作用。write/copy 失败不会触发隐式重试。
 
 对于流式复制，已打开的 `WriterState::Open` 不足以证明目标隔离。在确认 commit 或 abort 结果前发生读取、
 写入或 deadline 错误时，失败状态为 `Indeterminate`，即使没有确认写入字节也一样；commit 失败采用 provider

@@ -169,7 +169,10 @@ including `RetryableNotPublished`, `NotPublished`, `Published`, or
 result remains published when later guarantee checking or cleanup fails.
 Neither the absence of a writer nor successful cleanup proves no target effect.
 Only `RetryableNotPublished` permits an explicit repeat commit; `NotPublished`
-is terminal and allows only a valid abort. `Published` must not be resent, and
+is terminal and allows only aborting a retained writer to release its
+still-owned session or staging resources. A staged replacement of an existing
+`/report` that fails before publication leaves the old `/report` intact;
+cleanup must not delete the target path. `Published` must not be resent, and
 `Indeterminate` requires reconciliation. No write/copy failure triggers an
 implicit retry.
 
