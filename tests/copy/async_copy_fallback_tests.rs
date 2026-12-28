@@ -324,6 +324,50 @@ fn test_async_copy_commit_skip_preserves_abort_publication_state_without_deadlin
 }
 
 #[test]
+fn test_async_copy_abort_failure_keeps_commit_error_and_recovery_slot() {
+    let (file_system, probe) = async_recording_file_system(AsyncRecordingConfig {
+        decline_copy: true,
+        writer_commit_failure: Some(WriteFailureState::NotPublished),
+        writer_commit_error: Some(FsErrorKind::AlreadyExists),
+        writer_abort_failure: Some(FsErrorKind::PermissionDenied),
+        ..AsyncRecordingConfig::default()
+    });
+    let mut operation = file_system
+        .begin_copy(
+            path("/source"),
+            path("/target"),
+            CopyOptions::default().with_conflict(CopyConflictPolicy::Skip),
+        )
+        .expect("copy preflight should succeed");
+    let failure = ready(operation.execute()).expect_err("abort failure must preserve commit conflict");
+
+    assert_eq!(FsErrorKind::AlreadyExists, failure.error().kind());
+    assert_eq!(CopyFailureState::Unchanged, failure.state());
+    assert_eq!(
+        FsErrorKind::PermissionDenied,
+        failure.error().cleanup_error().expect("abort error").kind()
+    );
+    assert_eq!(1, probe.writer_commits());
+    assert_eq!(1, probe.writer_aborts());
+    match operation
+        .recovery()
+        .expect("failed abort retains operation writer slot")
+    {
+        AsyncWriterRecovery::Opened(writer) => assert_eq!(WriterState::NotPublished, writer.state()),
+        AsyncWriterRecovery::Rejected(_) => panic!("writer was validated before commit"),
+    }
+
+    let (error, state, stats) = failure.into_parts();
+    assert_eq!(FsErrorKind::AlreadyExists, error.kind());
+    assert_eq!(
+        FsErrorKind::PermissionDenied,
+        error.cleanup_error().expect("cleanup survives into_parts").kind()
+    );
+    assert_eq!(CopyFailureState::Unchanged, state);
+    assert_eq!(0, stats.skipped);
+}
+
+#[test]
 fn test_async_copy_repeated_completed_snapshot_uses_validated_statistics() {
     for (stats, options, expected_state) in [
         (

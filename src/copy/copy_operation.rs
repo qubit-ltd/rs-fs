@@ -446,7 +446,12 @@ impl<'a> CopyOperation<'a> {
                 let state = from_write_failure_state(state);
                 if error.kind() == FsErrorKind::AlreadyExists && plan.may_skip_conflict(state) {
                     if let Err(cleanup_error) = writer.abort() {
-                        return Err(self.opened_writer_failure(cleanup_error, writer));
+                        let cleanup_error = cleanup_error.with_missing_context(
+                            self.target,
+                            Some(self.target),
+                            self.filesystem.properties().info().provider_id(),
+                        );
+                        return Err(self.opened_writer_failure(error.with_cleanup_error(cleanup_error), writer));
                     }
                     let stats = CopyStats {
                         skipped: 1,

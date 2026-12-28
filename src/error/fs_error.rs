@@ -70,6 +70,8 @@ pub struct FsError {
     message: Box<str>,
     /// Lower-level source error, excluded from automatic formatting.
     source: Option<Box<dyn Error + Send + Sync + 'static>>,
+    /// Cleanup failure retained separately from the primary source chain.
+    cleanup_error: Option<Box<Self>>,
 }
 
 impl FsError {
@@ -97,6 +99,7 @@ impl FsError {
             effect_state: None,
             message: message.into(),
             source: None,
+            cleanup_error: None,
         }
     }
 
@@ -404,6 +407,34 @@ impl FsError {
         self.effect_state
     }
 
+    /// Returns a secondary cleanup failure without changing the primary error
+    /// or its source chain.
+    ///
+    /// # Returns
+    /// The abort or cleanup error, when cleanup failed while handling this
+    /// error.
+    #[inline]
+    #[must_use]
+    pub fn cleanup_error(&self) -> Option<&Self> {
+        self.cleanup_error.as_deref()
+    }
+
+    /// Attaches an error raised while cleaning up after this primary failure.
+    ///
+    /// The cleanup failure remains separately inspectable and does not replace
+    /// the primary provider error returned by [`Error::source`].
+    ///
+    /// # Parameters
+    /// - `cleanup_error`: Secondary failure raised during abort or cleanup.
+    ///
+    /// # Returns
+    /// This error with the cleanup failure retained separately.
+    #[inline]
+    pub fn with_cleanup_error(mut self, cleanup_error: Self) -> Self {
+        self.cleanup_error = Some(Box::new(cleanup_error));
+        self
+    }
+
     /// Returns whether the operation's external effect cannot be determined.
     #[inline]
     #[must_use]
@@ -645,6 +676,7 @@ impl Debug for FsError {
             .field("effect_state", &self.effect_state)
             .field("message", &self.message)
             .field("source_present", &self.source.is_some())
+            .field("cleanup_error_present", &self.cleanup_error.is_some())
             .finish()
     }
 }

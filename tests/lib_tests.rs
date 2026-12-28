@@ -28,6 +28,37 @@ mod write;
 mod writer;
 
 #[test]
+fn test_fs_error_cleanup_failure_stays_out_of_primary_source_chain() {
+    use std::error::Error as _;
+
+    use qubit_fs::error::FsError;
+    use qubit_fs::error::FsErrorKind;
+    use qubit_fs::error::FsOperation;
+
+    let error = FsError::with_source(
+        FsErrorKind::AlreadyExists,
+        FsOperation::CommitWriter,
+        "commit conflict",
+        std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+    )
+    .with_cleanup_error(FsError::new(
+        FsErrorKind::PermissionDenied,
+        FsOperation::AbortWriter,
+        "abort denied",
+    ));
+    let source = error.source().expect("the primary commit cause is preserved");
+
+    assert_eq!(
+        std::io::ErrorKind::AlreadyExists,
+        source.downcast_ref::<std::io::Error>().unwrap().kind()
+    );
+    assert_eq!(
+        FsErrorKind::PermissionDenied,
+        error.cleanup_error().expect("cleanup error is accessible").kind()
+    );
+}
+
+#[test]
 #[cfg(feature = "async")]
 fn test_poll_support_completes_ready_future() {
     assert_eq!(42, poll_support::ready(async { 42 }));

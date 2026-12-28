@@ -280,7 +280,18 @@ pub(in crate::copy) async fn finish_stream_copy(
         {
             let error = failure.into_error();
             if let Err(cleanup_error) = writer.abort_async().await {
-                return Err(opened_writer_failure(filesystem, source, target, cleanup_error, writer));
+                let cleanup_error = cleanup_error.with_missing_context(
+                    target,
+                    Some(target),
+                    filesystem.properties().info().provider_id(),
+                );
+                return Err(opened_writer_failure(
+                    filesystem,
+                    source,
+                    target,
+                    error.with_cleanup_error(cleanup_error),
+                    writer,
+                ));
             }
             let state = from_writer_state(writer.state());
             let _ = writer_slot.take();

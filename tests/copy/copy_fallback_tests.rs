@@ -134,6 +134,8 @@ enum CopyResponse {
     DeclinedCommitAbortPublished,
     DeclinedCommitAbortIndeterminate,
     DeclinedCommitAbortNotPublished,
+    DeclinedCommitAbortFailure,
+    DeclinedCommitAbortIndeterminateFailure,
 }
 
 #[derive(Clone, Copy)]
@@ -455,6 +457,8 @@ impl FileSystemSpi for RecordingSpi {
                     CopyResponse::DeclinedCommitAbortPublished
                     | CopyResponse::DeclinedCommitAbortIndeterminate
                     | CopyResponse::DeclinedCommitAbortNotPublished => Some(WriteFailureState::RetryableNotPublished),
+                    CopyResponse::DeclinedCommitAbortFailure
+                    | CopyResponse::DeclinedCommitAbortIndeterminateFailure => Some(WriteFailureState::NotPublished),
                     _ => None,
                 },
                 commit_failure_error: if matches!(
@@ -462,6 +466,8 @@ impl FileSystemSpi for RecordingSpi {
                     CopyResponse::DeclinedCommitAbortPublished
                         | CopyResponse::DeclinedCommitAbortIndeterminate
                         | CopyResponse::DeclinedCommitAbortNotPublished
+                        | CopyResponse::DeclinedCommitAbortFailure
+                        | CopyResponse::DeclinedCommitAbortIndeterminateFailure
                 ) {
                     FsErrorKind::AlreadyExists
                 } else {
@@ -472,6 +478,11 @@ impl FileSystemSpi for RecordingSpi {
                     CopyResponse::DeclinedCommitAbortIndeterminate => WriteAbortOutcome::Indeterminate,
                     _ => WriteAbortOutcome::NotPublished,
                 },
+                abort_failure: matches!(
+                    self.response,
+                    CopyResponse::DeclinedCommitAbortFailure | CopyResponse::DeclinedCommitAbortIndeterminateFailure
+                ),
+                abort_effect_unknown: matches!(self.response, CopyResponse::DeclinedCommitAbortIndeterminateFailure),
                 durable: self.writer_durable,
             }),
         ))
@@ -620,7 +631,9 @@ impl FileSystemSpi for RecordingSpi {
             | CopyResponse::DeclinedCommitIndeterminate
             | CopyResponse::DeclinedCommitAbortPublished
             | CopyResponse::DeclinedCommitAbortIndeterminate
-            | CopyResponse::DeclinedCommitAbortNotPublished => {
+            | CopyResponse::DeclinedCommitAbortNotPublished
+            | CopyResponse::DeclinedCommitAbortFailure
+            | CopyResponse::DeclinedCommitAbortIndeterminateFailure => {
                 Ok(CopyAttempt::Declined(CopyDeclineReason::NotApplicable))
             }
             CopyResponse::Failed => Err(SpiCopyFailure::new(
@@ -664,6 +677,8 @@ struct RecordingWriter {
     commit_failure_state: Option<WriteFailureState>,
     commit_failure_error: FsErrorKind,
     abort_outcome: WriteAbortOutcome,
+    abort_failure: bool,
+    abort_effect_unknown: bool,
     durable: bool,
 }
 
@@ -762,18 +777,37 @@ impl Output for RecordingWriter {
 impl FileWriterSpi for RecordingWriter {
     fn commit(&mut self) -> Result<WriteOutcome, SpiWriteFailure> {
         if let Some(state) = self.commit_failure_state {
-            return Err(SpiWriteFailure::new(
+            let error = if self.commit_failure_error == FsErrorKind::AlreadyExists {
+                FsError::with_source(
+                    self.commit_failure_error,
+                    FsOperation::CommitWriter,
+                    "injected commit failure",
+                    std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+                )
+            } else {
                 FsError::new(
                     self.commit_failure_error,
                     FsOperation::CommitWriter,
                     "injected commit failure",
-                ),
-                state,
-            ));
+                )
+            };
+            return Err(SpiWriteFailure::new(error, state));
         }
         Ok(WriteOutcome::new(AchievedAtomicity::NonAtomic, PublicationMethod::StreamCopy).with_durable(self.durable))
     }
     fn abort(&mut self) -> FsResult<WriteAbortOutcome> {
+        if self.abort_failure {
+            let error = FsError::new(
+                FsErrorKind::PermissionDenied,
+                FsOperation::AbortWriter,
+                "injected abort failure",
+            );
+            return Err(if self.abort_effect_unknown {
+                error.with_effect_state(FsEffectState::Indeterminate)
+            } else {
+                error
+            });
+        }
         Ok(self.abort_outcome)
     }
 }
@@ -1029,6 +1063,66 @@ fn test_sync_copy_commit_skip_preserves_abort_publication_state_without_deadline
         assert_eq!(FsErrorKind::AlreadyExists, failure.error().kind());
         assert_eq!(expected_state, failure.state());
         assert_eq!(1, failure.partial_stats().skipped);
+    }
+}
+
+#[test]
+fn test_sync_copy_abort_failure_keeps_commit_error_and_writer_recovery() {
+    for (response, expected_state, expected_writer_state) in [
+        (
+            CopyResponse::DeclinedCommitAbortFailure,
+            CopyFailureState::Unchanged,
+            WriterState::NotPublished,
+        ),
+        (
+            CopyResponse::DeclinedCommitAbortIndeterminateFailure,
+            CopyFailureState::Indeterminate,
+            WriterState::Indeterminate,
+        ),
+    ] {
+        let (filesystem, _, _) = recording_filesystem(response);
+        let failure = filesystem
+            .copy(
+                &path("/source"),
+                &path("/target"),
+                CopyOptions::default().with_conflict(CopyConflictPolicy::Skip),
+            )
+            .expect_err("abort failure must retain the original commit conflict");
+
+        assert_eq!(FsErrorKind::AlreadyExists, failure.error().kind());
+        assert_eq!(expected_state, failure.state());
+        assert_eq!(0, failure.partial_stats().skipped);
+        assert_eq!(1, failure.partial_stats().failed);
+        let primary_source = failure.error().source().expect("commit source should be preserved");
+        assert_eq!(
+            std::io::ErrorKind::AlreadyExists,
+            primary_source.downcast_ref::<std::io::Error>().unwrap().kind()
+        );
+        let cleanup_error = failure
+            .error()
+            .cleanup_error()
+            .expect("abort failure should be accessible");
+        assert_eq!(FsErrorKind::PermissionDenied, cleanup_error.kind());
+        assert_eq!(FsOperation::AbortWriter, cleanup_error.operation());
+        assert_eq!(Some(&path("/target")), cleanup_error.path());
+        assert_eq!(Some("recording"), cleanup_error.provider());
+        match failure.recovery().expect("failed abort retains the writer") {
+            WriterRecovery::Opened(writer) => assert_eq!(expected_writer_state, writer.state()),
+            WriterRecovery::Rejected(_) => panic!("writer was validated before commit"),
+        }
+        let (error, state, stats, writer) = failure.into_parts();
+        assert_eq!(FsErrorKind::AlreadyExists, error.kind());
+        assert_eq!(expected_state, state);
+        assert_eq!(5, stats.bytes);
+        assert!(writer.is_some(), "into_parts must preserve the recovery writer");
+        assert!(
+            error.source().is_some(),
+            "into_parts must preserve the primary source chain"
+        );
+        assert!(
+            error.cleanup_error().is_some(),
+            "into_parts must preserve cleanup details"
+        );
     }
 }
 
