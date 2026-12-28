@@ -21,8 +21,11 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum PrefixReadTermination {
-    /// The requested prefix limit was reached without probing beyond it.
+    /// The requested prefix limit was satisfied.
     LimitReached,
-    /// The opened stream returned EOF before the requested prefix limit.
+    /// A provider read returned zero before the requested prefix limit.
     StreamEnded,
+    /// The managed session reached its open-time length before satisfying the
+    /// requested prefix, without probing the provider beyond that length.
+    OpenBoundReached,
 }

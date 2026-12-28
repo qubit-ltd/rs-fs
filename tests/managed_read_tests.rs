@@ -63,6 +63,26 @@ impl RandomAccessReadSession for Bytes {
     }
 }
 
+struct CountedBytes {
+    bytes: Vec<u8>,
+    offsets: Arc<Mutex<Vec<u64>>>,
+}
+
+impl RandomAccessReadSession for CountedBytes {
+    fn read_at(&mut self, offset: u64, output: &mut [u8]) -> FsResult<usize> {
+        self.offsets.lock().unwrap().push(offset);
+        let Ok(offset) = usize::try_from(offset) else {
+            return Ok(0);
+        };
+        let Some(source) = self.bytes.get(offset..) else {
+            return Ok(0);
+        };
+        let count = source.len().min(output.len());
+        output[..count].copy_from_slice(&source[..count]);
+        Ok(count)
+    }
+}
+
 fn read_port(data: &[u8], max_segment: usize, max_total: u64) -> ManagedReadPort {
     let info = OpenedFileInfo::new(
         FileSystemId::new("managed-read-test").unwrap(),
@@ -248,6 +268,64 @@ fn test_managed_prefix_marks_limit_without_claiming_eof_and_text_is_strict() {
 }
 
 #[test]
+fn test_managed_prefix_stops_at_open_bound_without_provider_probe() {
+    let offsets = Arc::new(Mutex::new(Vec::new()));
+    let info = OpenedFileInfo::new(
+        FileSystemId::new("managed-read-test").unwrap(),
+        Path::parse("/object").unwrap(),
+    )
+    .with_metadata(FileMetadata::new(FileKind::File).with_len(Some(4)));
+    // The retained object grows after open, but the managed session keeps its
+    // four-byte length bound.
+    let port = ManagedReadPort::new(
+        info,
+        4,
+        2,
+        8,
+        Box::new(CountedBytes {
+            bytes: b"abcdefgh".to_vec(),
+            offsets: Arc::clone(&offsets),
+        }),
+    );
+    let prefix = port.read_prefix(8).unwrap();
+    assert_eq!(prefix.bytes(), b"abcd");
+    assert_eq!(prefix.termination(), PrefixReadTermination::OpenBoundReached);
+    assert_eq!(offsets.lock().unwrap().as_slice(), &[0, 2]);
+
+    assert_eq!(
+        read_port(b"four", 2, 4).read_prefix(4).unwrap().termination(),
+        PrefixReadTermination::LimitReached
+    );
+    assert_eq!(
+        read_port(b"four", 2, 4).read_prefix(0).unwrap().termination(),
+        PrefixReadTermination::LimitReached
+    );
+    assert_eq!(
+        read_port(b"", 2, 0).read_prefix(8).unwrap().termination(),
+        PrefixReadTermination::OpenBoundReached
+    );
+}
+
+#[test]
+fn test_managed_prefix_distinguishes_in_bound_eof_from_budget_error() {
+    let short = OpenedFileInfo::new(
+        FileSystemId::new("managed-read-test").unwrap(),
+        Path::parse("/object").unwrap(),
+    )
+    .with_metadata(FileMetadata::new(FileKind::File).with_len(Some(4)));
+    let prefix = ManagedReadPort::new(short, 4, 2, 8, Box::new(Bytes(Arc::new(b"ab".to_vec()))))
+        .read_prefix(4)
+        .unwrap();
+    assert_eq!(prefix.bytes(), b"ab");
+    assert_eq!(prefix.termination(), PrefixReadTermination::StreamEnded);
+
+    assert_eq!(
+        read_port(b"four", 2, 2).read_prefix(4).unwrap_err().kind(),
+        FsErrorKind::ResourceLimitExceeded
+    );
+}
+
+#[test]
 fn test_read_allocations_are_capped_by_object_and_remaining_session_budget() {
     let complete = read_port(b"tiny", 4, 4)
         .read_all(ReadAllOptions::new(usize::MAX - 1, Default::default()))
@@ -256,7 +334,7 @@ fn test_read_allocations_are_capped_by_object_and_remaining_session_budget() {
 
     let prefix = read_port(b"tiny", 4, 4).read_prefix(usize::MAX).unwrap();
     assert_eq!(prefix.bytes(), b"tiny");
-    assert_eq!(prefix.termination(), PrefixReadTermination::StreamEnded);
+    assert_eq!(prefix.termination(), PrefixReadTermination::OpenBoundReached);
 }
 
 #[test]

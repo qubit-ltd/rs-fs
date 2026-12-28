@@ -140,11 +140,16 @@ fn test_prefix_outcome_eof_and_zero_limit() {
     let filesystem = FileSystem::from_spi(provider).unwrap();
     let path = Path::parse("/payload").unwrap();
     let outcome = filesystem.read_prefix(&path, ReadOptions::default(), 32).unwrap();
+    assert_eq!(outcome.bytes(), b"abcdefghijklmnop");
+    assert_eq!(outcome.max_bytes(), 32);
     assert_eq!(outcome.termination(), PrefixReadTermination::StreamEnded);
+    let exact = filesystem.read_prefix(&path, ReadOptions::default(), 16).unwrap();
+    assert_eq!(exact.bytes(), b"abcdefghijklmnop");
+    assert_eq!(exact.termination(), PrefixReadTermination::LimitReached);
     let zero = filesystem.read_prefix(&path, ReadOptions::default(), 0).unwrap();
     assert!(zero.bytes().is_empty());
     assert_eq!(zero.termination(), PrefixReadTermination::LimitReached);
-    assert_eq!(observations.opens.load_seq_cst(), 2);
+    assert_eq!(observations.opens.load_seq_cst(), 3);
 }
 
 #[cfg(feature = "async")]

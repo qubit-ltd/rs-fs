@@ -14,8 +14,10 @@ use crate::read::ReadOptions;
 
 /// Bytes read from one opened resource together with bounded-read facts.
 ///
-/// `LimitReached` means the requested bound was consumed without probing for
-/// another byte; it does not prove that the stream has ended.
+/// `LimitReached` means the requested bound was consumed. `StreamEnded` means
+/// a provider read returned zero before the request was satisfied.
+/// `OpenBoundReached` means a managed session reached the length observed when
+/// it was opened before satisfying the request; it does not claim provider EOF.
 ///
 /// # Examples
 ///
@@ -43,7 +45,8 @@ pub struct PrefixReadOutcome {
     options: ReadOptions,
     /// Maximum byte count requested for this prefix.
     max_bytes: usize,
-    /// Whether the stream ended or the requested limit was consumed.
+    /// Why the requested prefix stopped: request satisfied, provider returned
+    /// zero in bounds, or managed open-time length reached.
     termination: PrefixReadTermination,
 }
 

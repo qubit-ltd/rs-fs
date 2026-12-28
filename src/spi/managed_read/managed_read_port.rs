@@ -217,7 +217,11 @@ impl ManagedReadPort {
     ///
     /// # Returns
     /// The bytes read, their opened-file information, and the termination
-    /// reason.
+    /// reason. `LimitReached` means the requested prefix was satisfied;
+    /// `OpenBoundReached` means the open-time length was reached before the
+    /// request, without probing the provider beyond that length; and
+    /// `StreamEnded` means a provider read returned zero while still within
+    /// the open-time length.
     ///
     /// # Errors
     /// Returns allocation, provider, or managed-budget errors.
@@ -231,6 +235,10 @@ impl ManagedReadPort {
         let mut scratch = [0_u8; 8192];
         let mut termination = crate::read::PrefixReadTermination::LimitReached;
         while bytes.len() < max_bytes {
+            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) >= len {
+                termination = crate::read::PrefixReadTermination::OpenBoundReached;
+                break;
+            }
             let chunk_len = (max_bytes - bytes.len()).min(scratch.len());
             let count = self.read_at(bytes.len() as u64, &mut scratch[..chunk_len])?;
             if count == 0 {
@@ -277,7 +285,9 @@ impl ManagedReadPort {
     /// - `output`: Destination buffer for this read.
     ///
     /// # Returns
-    /// The number of bytes read; short reads and zero at EOF are valid.
+    /// The number of bytes read; short reads and zero are valid. Zero at or
+    /// beyond the open-time length reflects that bound and does not establish
+    /// that the provider reached EOF.
     ///
     /// # Errors
     /// Returns typed filesystem errors for invalid offsets, exhausted byte
