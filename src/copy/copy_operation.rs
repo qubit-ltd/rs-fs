@@ -7,6 +7,7 @@
 // =============================================================================
 //! Synchronous copy operation implementation.
 
+use std::error::Error;
 use std::io::Error as IoError;
 use std::io::ErrorKind as IoErrorKind;
 
@@ -45,6 +46,61 @@ use crate::write::FileWriter;
 use crate::write::WriterRecovery;
 use crate::write::internal::is_unchanged_open_failure;
 use crate::write::internal::open_failure_state;
+
+/// Returns whether a direct writer interruption can be replayed in place.
+///
+/// # Parameters
+/// - `error`: Provider transfer error from one write attempt.
+///
+/// # Returns
+/// `true` only for direct, zero-progress interruptions with no recovery
+/// requirement and either no typed filesystem error or an explicit unchanged
+/// effect.
+fn retryable_write_interruption(error: &TransferError) -> bool {
+    let TransferError::Io {
+        cause,
+        progress: TransferProgress::Exact(0),
+    } = error
+    else {
+        return false;
+    };
+    if cause.kind() != IoErrorKind::Interrupted || has_recovery_required_cause(cause) {
+        return false;
+    }
+    if let Some(fs_error) = cause.get_ref().and_then(|source| source.downcast_ref::<FsError>()) {
+        return fs_error.kind() == FsErrorKind::Interrupted
+            && fs_error.effect_state() == Some(crate::error::FsEffectState::Unchanged);
+    }
+    true
+}
+
+/// Detects a structured recovery requirement nested in an interruption.
+///
+/// # Parameters
+/// - `error`: Direct I/O cause whose source chain is inspected.
+///
+/// # Returns
+/// `true` when a nested transfer error requires stream reconciliation.
+fn has_recovery_required_cause(error: &IoError) -> bool {
+    let mut current = error.get_ref().map(|source| source as &(dyn Error + 'static));
+    while let Some(source) = current {
+        if source
+            .downcast_ref::<TransferError>()
+            .is_some_and(|transfer| matches!(transfer, TransferError::RecoveryRequired { .. }))
+        {
+            return true;
+        }
+        current = if let Some(io_error) = source.downcast_ref::<IoError>() {
+            io_error
+                .get_ref()
+                .map(|nested| nested as &(dyn Error + 'static))
+                .or_else(|| source.source())
+        } else {
+            source.source()
+        };
+    }
+    false
+}
 
 /// Executes one synchronous copy request and retains recovery state on failure.
 pub(crate) struct CopyOperation<'a> {
@@ -488,7 +544,7 @@ impl<'a> CopyOperation<'a> {
                     ));
                 }
                 Ok(count) => written += count,
-                Err(error) if error.kind() == IoErrorKind::Interrupted => {}
+                Err(error) if retryable_write_interruption(&error) => {}
                 Err(error) => return Err(self.io_error(self.target, FsOperation::Write, error)),
             }
             if let Some(error) = self.deadline_error() {

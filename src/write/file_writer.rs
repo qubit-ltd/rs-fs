@@ -7,6 +7,7 @@
 // =============================================================================
 //! Concrete synchronous file writer handle.
 
+use std::error::Error;
 use std::fmt::Debug;
 use std::fmt::Formatter;
 use std::fmt::Result as FmtResult;
@@ -38,6 +39,62 @@ use crate::write::WriteAbortOutcome;
 use crate::write::WriteFailure;
 use crate::write::WriteFailureState;
 use crate::write::WriterState;
+
+/// Returns whether an interruption can be retried without changing writer
+/// state.
+///
+/// # Parameters
+/// - `error`: Transfer failure returned by the provider session.
+///
+/// # Returns
+/// `true` only for direct, zero-progress interruptions without a recovery
+/// requirement; typed filesystem interruptions also require explicit
+/// `Unchanged` effect evidence.
+fn retryable_writer_interruption(error: &TransferError) -> bool {
+    let TransferError::Io {
+        cause,
+        progress: TransferProgress::Exact(0),
+    } = error
+    else {
+        return false;
+    };
+    if cause.kind() != IoErrorKind::Interrupted || has_recovery_required_cause(cause) {
+        return false;
+    }
+    if let Some(typed_error) = cause.get_ref().and_then(|source| source.downcast_ref::<FsError>()) {
+        return typed_error.kind() == FsErrorKind::Interrupted
+            && typed_error.effect_state() == Some(FsEffectState::Unchanged);
+    }
+    true
+}
+
+/// Detects a structured recovery requirement nested under an I/O error.
+///
+/// # Parameters
+/// - `error`: Direct I/O cause whose source chain is inspected.
+///
+/// # Returns
+/// `true` when a nested transfer error requires stream reconciliation.
+fn has_recovery_required_cause(error: &IoError) -> bool {
+    let mut current = error.get_ref().map(|source| source as &(dyn Error + 'static));
+    while let Some(source) = current {
+        if source
+            .downcast_ref::<TransferError>()
+            .is_some_and(|transfer| matches!(transfer, TransferError::RecoveryRequired { .. }))
+        {
+            return true;
+        }
+        current = if let Some(io_error) = source.downcast_ref::<IoError>() {
+            io_error
+                .get_ref()
+                .map(|nested| nested as &(dyn Error + 'static))
+                .or_else(|| source.source())
+        } else {
+            source.source()
+        };
+    }
+    false
+}
 
 /// Type-erased provider write session explicitly associated with a file.
 ///
@@ -522,15 +579,7 @@ impl Output for FileWriter {
             }
             Err(error) => {
                 if error.kind() == IoErrorKind::Interrupted {
-                    let typed_error = error
-                        .raw_io_error()
-                        .and_then(IoError::get_ref)
-                        .and_then(|source| source.downcast_ref::<FsError>());
-                    let has_unchanged_fact = typed_error.is_some_and(|typed_error| {
-                        typed_error.kind() == FsErrorKind::Interrupted
-                            && typed_error.effect_state() == Some(FsEffectState::Unchanged)
-                    });
-                    if typed_error.is_none() || has_unchanged_fact {
+                    if retryable_writer_interruption(&error) {
                         return Err(error);
                     }
                     self.state = WriterState::Indeterminate;
