@@ -300,11 +300,10 @@ pub(in crate::copy) async fn finish_stream_copy(
             if state != CopyFailureState::Unchanged {
                 return Err(filesystem.contextual_copy_failure(error, state, stats, source, target));
             }
-            return Ok(CopyOutcome::streamed_fallback(
-                stats,
-                crate::metadata::AchievedAtomicity::NonAtomic,
-                false,
-            ));
+            return Ok(
+                CopyOutcome::streamed_fallback(stats, crate::metadata::AchievedAtomicity::NonAtomic, false)
+                    .with_unchanged(true),
+            );
         }
         Err(failure) => {
             let (error, state) = failure.into_parts();

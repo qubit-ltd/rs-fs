@@ -133,6 +133,7 @@ enum CopyResponse {
     DeclinedCommitIndeterminate,
     DeclinedCommitAbortPublished,
     DeclinedCommitAbortIndeterminate,
+    DeclinedCommitAbortNotPublished,
 }
 
 #[derive(Clone, Copy)]
@@ -451,14 +452,16 @@ impl FileSystemSpi for RecordingSpi {
                     CopyResponse::DeclinedCommitRetryable => Some(WriteFailureState::RetryableNotPublished),
                     CopyResponse::DeclinedCommitPublished => Some(WriteFailureState::Published),
                     CopyResponse::DeclinedCommitIndeterminate => Some(WriteFailureState::Indeterminate),
-                    CopyResponse::DeclinedCommitAbortPublished | CopyResponse::DeclinedCommitAbortIndeterminate => {
-                        Some(WriteFailureState::RetryableNotPublished)
-                    }
+                    CopyResponse::DeclinedCommitAbortPublished
+                    | CopyResponse::DeclinedCommitAbortIndeterminate
+                    | CopyResponse::DeclinedCommitAbortNotPublished => Some(WriteFailureState::RetryableNotPublished),
                     _ => None,
                 },
                 commit_failure_error: if matches!(
                     self.response,
-                    CopyResponse::DeclinedCommitAbortPublished | CopyResponse::DeclinedCommitAbortIndeterminate
+                    CopyResponse::DeclinedCommitAbortPublished
+                        | CopyResponse::DeclinedCommitAbortIndeterminate
+                        | CopyResponse::DeclinedCommitAbortNotPublished
                 ) {
                     FsErrorKind::AlreadyExists
                 } else {
@@ -616,7 +619,8 @@ impl FileSystemSpi for RecordingSpi {
             | CopyResponse::DeclinedCommitPublished
             | CopyResponse::DeclinedCommitIndeterminate
             | CopyResponse::DeclinedCommitAbortPublished
-            | CopyResponse::DeclinedCommitAbortIndeterminate => {
+            | CopyResponse::DeclinedCommitAbortIndeterminate
+            | CopyResponse::DeclinedCommitAbortNotPublished => {
                 Ok(CopyAttempt::Declined(CopyDeclineReason::NotApplicable))
             }
             CopyResponse::Failed => Err(SpiCopyFailure::new(
@@ -1106,7 +1110,32 @@ fn test_copy_declined_preserves_stream_and_writer_recovery_states() {
             CopyOptions::default().with_conflict(CopyConflictPolicy::Skip),
         )
         .expect("an existing target should be skipped when explicitly allowed");
-    assert_eq!(1, skipped.stats().skipped);
+    assert_eq!(
+        CopyStats {
+            skipped: 1,
+            ..CopyStats::default()
+        },
+        *skipped.stats()
+    );
+    assert!(skipped.unchanged());
+    assert_eq!(None, skipped.target_version());
+
+    let (filesystem, _, _) = recording_filesystem(CopyResponse::DeclinedCommitAbortNotPublished);
+    let skipped = filesystem
+        .copy(
+            &path("/source"),
+            &path("/target"),
+            CopyOptions::default().with_conflict(CopyConflictPolicy::Skip),
+        )
+        .expect("confirmed abort without publication should skip the target");
+    assert_eq!(
+        CopyStats {
+            skipped: 1,
+            ..CopyStats::default()
+        },
+        *skipped.stats()
+    );
+    assert!(skipped.unchanged());
     assert_eq!(None, skipped.target_version());
 
     for (response, expected, writer_state) in [
@@ -1581,7 +1610,7 @@ fn test_copy_file_atomicity_violation_preserves_completed_file_fact() {
 }
 
 #[test]
-fn test_copy_file_skip_atomicity_violation_is_unchanged() {
+fn test_copy_file_skip_without_unchanged_evidence_is_indeterminate() {
     let (filesystem, _, _) = recording_filesystem(CopyResponse::CompletedFileSkippedNonAtomic);
     let failure = filesystem
         .copy(
@@ -1592,7 +1621,7 @@ fn test_copy_file_skip_atomicity_violation_is_unchanged() {
                 .with_atomicity(AtomicityRequirement::Required),
         )
         .expect_err("non-atomic skip must violate the requested guarantee");
-    assert_eq!(CopyFailureState::PartiallyPublished, failure.state());
+    assert_eq!(CopyFailureState::Indeterminate, failure.state());
     assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
 }
 

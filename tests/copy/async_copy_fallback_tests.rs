@@ -332,7 +332,7 @@ fn test_async_copy_repeated_completed_snapshot_uses_validated_statistics() {
                 ..CopyStats::default()
             },
             CopyOptions::default().with_conflict(CopyConflictPolicy::Skip),
-            CopyFailureState::PartiallyPublished,
+            CopyFailureState::Indeterminate,
         ),
         (
             CopyStats {
@@ -918,7 +918,7 @@ fn test_async_copy_violation_uses_skip_publication_facts() {
         )
         .expect("preflight should succeed");
     let failure = ready(operation.execute()).expect_err("non-atomic result must fail the request");
-    assert_eq!(CopyFailureState::PartiallyPublished, failure.state());
+    assert_eq!(CopyFailureState::Indeterminate, failure.state());
     assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
 }
 

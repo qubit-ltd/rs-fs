@@ -84,7 +84,7 @@ pub(crate) const fn from_completed_stats(stats: &CopyStats, unchanged: bool) -> 
         if unchanged {
             CopyFailureState::Unchanged
         } else {
-            CopyFailureState::PartiallyPublished
+            CopyFailureState::Indeterminate
         }
     } else {
         CopyFailureState::Indeterminate
@@ -160,7 +160,7 @@ mod tests {
             ),
         );
         assert_eq!(
-            CopyFailureState::PartiallyPublished,
+            CopyFailureState::Indeterminate,
             mapper(
                 &CopyStats {
                     skipped: 1,
