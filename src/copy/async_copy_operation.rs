@@ -431,11 +431,10 @@ fn stream_copy_fallback<'a>(
                         target,
                     ));
                 }
-                return Ok(CopyOutcome::streamed_fallback(
-                    stats,
-                    crate::metadata::AchievedAtomicity::NonAtomic,
-                    false,
-                ));
+                return Ok(
+                    CopyOutcome::streamed_fallback(stats, crate::metadata::AchievedAtomicity::NonAtomic, false)
+                        .with_unchanged(true),
+                );
             }
             Err(error) => {
                 let (error, stage, recovery) = error.into_parts();

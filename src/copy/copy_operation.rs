@@ -323,11 +323,9 @@ impl<'a> CopyOperation<'a> {
                 if let Some(error) = self.deadline_error() {
                     return Err(self.failure(error, CopyFailureState::Unchanged, stats, None));
                 }
-                return Ok(CopyOutcome::streamed_fallback(
-                    stats,
-                    AchievedAtomicity::NonAtomic,
-                    false,
-                ));
+                return Ok(
+                    CopyOutcome::streamed_fallback(stats, AchievedAtomicity::NonAtomic, false).with_unchanged(true),
+                );
             }
             Err(error) => {
                 let (error, stage, recovery) = error.into_parts();
@@ -461,11 +459,9 @@ impl<'a> CopyOperation<'a> {
                     if abort_state != CopyFailureState::Unchanged {
                         return Err(self.failure(error, abort_state, stats, None));
                     }
-                    return Ok(CopyOutcome::streamed_fallback(
-                        stats,
-                        AchievedAtomicity::NonAtomic,
-                        false,
-                    ));
+                    return Ok(
+                        CopyOutcome::streamed_fallback(stats, AchievedAtomicity::NonAtomic, false).with_unchanged(true),
+                    );
                 }
                 return Err(self.failure(
                     error,
