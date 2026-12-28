@@ -289,9 +289,15 @@ fn test_write_fully_stops_on_cyclic_source_without_commit() {
     assert_eq!(1, calls.load_seq_cst());
     assert_eq!(0, commits.load_seq_cst());
     assert_eq!(WriterState::Indeterminate, writer.state());
-    assert!(error.raw_io_error().is_some(), "the original transfer failure remains inspectable");
+    assert!(
+        error.raw_io_error().is_some(),
+        "the original transfer failure remains inspectable"
+    );
     let inspected = source_calls.load(Ordering::SeqCst);
-    assert!(inspected > 0 && inspected <= 256, "source calls stay within fixture guardrail");
+    assert!(
+        inspected > 0 && inspected <= 256,
+        "source calls stay within fixture guardrail"
+    );
 }
 
 fn contains_recovery_required(error: &(dyn Error + 'static)) -> bool {

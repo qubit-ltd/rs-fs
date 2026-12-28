@@ -1028,7 +1028,10 @@ mod tests {
             let (mut operation, calls) = skip_operation_with_calls(false, abort_outcome, true);
             let mut future = Box::pin(operation.execute());
             let mut context = Context::from_waker(Waker::noop());
-            assert!(future.as_mut().poll(&mut context).is_pending(), "commit must suspend first");
+            assert!(
+                future.as_mut().poll(&mut context).is_pending(),
+                "commit must suspend first"
+            );
             assert!(
                 future.as_mut().poll(&mut context).is_pending(),
                 "abort must suspend after commit conflict"
@@ -1046,7 +1049,9 @@ mod tests {
             assert!(failure.error().to_string().contains("skip conflict"));
             assert_eq!(
                 Some("identifiable async commit source"),
-                std::error::Error::source(failure.error()).map(ToString::to_string).as_deref(),
+                std::error::Error::source(failure.error())
+                    .map(ToString::to_string)
+                    .as_deref(),
             );
             assert_eq!(expected_state, failure.state());
             assert_eq!(1, failure.partial_stats().skipped);
@@ -1055,16 +1060,13 @@ mod tests {
             assert_eq!(1, calls.aborts.load_seq_cst());
 
             let snapshot = (failure.state(), *failure.partial_stats());
-            let mut repeated = Box::pin(operation.execute());
+            let mut repeated = std::pin::pin!(operation.execute());
             let repeated_failure = match repeated.as_mut().poll(&mut context) {
                 Poll::Ready(Err(failure)) => failure,
                 _ => panic!("repeated execution must return the stored failure snapshot"),
             };
             assert_eq!(FsErrorKind::InvalidState, repeated_failure.error().kind());
-            assert_eq!(
-                snapshot,
-                (repeated_failure.state(), *repeated_failure.partial_stats())
-            );
+            assert_eq!(snapshot, (repeated_failure.state(), *repeated_failure.partial_stats()));
             assert_eq!(1, calls.commits.load_seq_cst());
             assert_eq!(1, calls.aborts.load_seq_cst());
         }

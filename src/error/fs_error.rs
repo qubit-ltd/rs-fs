@@ -19,8 +19,8 @@ use qubit_io::TransferError;
 use crate::error::FsEffectState;
 use crate::error::FsErrorKind;
 use crate::error::FsOperation;
-use crate::error::error_source::SourceScan;
 use crate::error::error_source::scan_sources;
+use crate::error::source_scan::SourceScan;
 use crate::metadata::FileSystemCapability;
 use crate::path::Path;
 
@@ -248,10 +248,14 @@ impl FsError {
     }
 
     /// Finds the first I/O kind using the same bounded cause ordering.
+    ///
+    /// # Parameters
+    /// - `error`: Transfer error whose cause tree is inspected.
+    ///
+    /// # Returns
+    /// The first I/O error kind, if one is found within the traversal budget.
     fn transfer_io_kind(error: &TransferError) -> Option<io::ErrorKind> {
-        match scan_sources(error, |cause| {
-            cause.downcast_ref::<io::Error>().map(io::Error::kind)
-        }) {
+        match scan_sources(error, |cause| cause.downcast_ref::<io::Error>().map(io::Error::kind)) {
             SourceScan::Found(kind) => Some(kind),
             SourceScan::End | SourceScan::BudgetExhausted => None,
         }

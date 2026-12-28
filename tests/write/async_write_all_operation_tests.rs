@@ -775,11 +775,7 @@ fn test_async_write_all_classifies_direct_typed_corruption_after_confirmed_prefi
         let (filesystem, probe) = typed_error_file_system(error_case);
         let path = Path::parse("/target").expect("valid target");
         let mut operation = filesystem
-            .begin_write_all(
-                path.clone(),
-                b"data".to_vec(),
-                WriteOptions::default(),
-            )
+            .begin_write_all(path.clone(), b"data".to_vec(), WriteOptions::default())
             .expect("preflight succeeds");
         let failure = ready(operation.execute()).expect_err("second provider poll fails");
 
@@ -798,11 +794,11 @@ fn test_async_write_all_classifies_direct_typed_corruption_after_confirmed_prefi
                 AsyncWriterRecovery::Rejected(_) => panic!("fixture returns a validated writer"),
             }
         );
+        assert_eq!(AsyncWriteAllOperationState::Failed(failure.state()), operation.state());
         assert_eq!(
-            AsyncWriteAllOperationState::Failed(failure.state()),
-            operation.state()
+            b"d",
+            probe.lock().expect("probe lock should succeed").accepted.as_slice()
         );
-        assert_eq!(b"d", probe.lock().expect("probe lock should succeed").accepted.as_slice());
         assert_eq!(0, probe.lock().expect("probe lock should succeed").commits);
         let transfer = failure
             .error()
@@ -810,9 +806,11 @@ fn test_async_write_all_classifies_direct_typed_corruption_after_confirmed_prefi
             .and_then(|source| source.downcast_ref::<TransferError>())
             .expect("transfer error remains in the source chain");
         assert_eq!(expected_progress, transfer.progress());
-        assert!(transfer
-            .raw_io_error()
-            .and_then(io::Error::get_ref)
-            .is_some_and(|source| source_contains_provider_marker(source)));
+        assert!(
+            transfer
+                .raw_io_error()
+                .and_then(io::Error::get_ref)
+                .is_some_and(|source| source_contains_provider_marker(source))
+        );
     }
 }

@@ -37,7 +37,10 @@ impl fmt::Display for LoopSource {
 impl Error for LoopSource {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         let count = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
-        assert!(count <= self.maximum_calls, "source traversal exceeded fixture guardrail");
+        assert!(
+            count <= self.maximum_calls,
+            "source traversal exceeded fixture guardrail"
+        );
         Some(self)
     }
 }
@@ -52,7 +55,10 @@ pub(crate) struct CountedSource {
 impl CountedSource {
     /// Creates one counted wrapper around the supplied source.
     pub(crate) fn new(next: Box<dyn Error + Send + Sync>, calls: Arc<AtomicUsize>) -> Self {
-        Self { next: Some(next), calls }
+        Self {
+            next: Some(next),
+            calls,
+        }
     }
 }
 

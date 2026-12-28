@@ -21,11 +21,11 @@ use qubit_io::TransferProgress;
 use crate::error::FsEffectState;
 use crate::error::FsError;
 use crate::error::FsErrorKind;
-use crate::error::error_source::SourceScan;
-use crate::error::error_source::scan_sources;
 use crate::error::FsOperation;
 use crate::error::FsResult;
 use crate::error::RecoveryCleanupState;
+use crate::error::error_source::scan_sources;
+use crate::error::source_scan::SourceScan;
 use crate::facade::facade_core::FacadeCore;
 use crate::facade::internal::ByteBudget;
 use crate::facade::internal::FileSystemResource;
@@ -65,9 +65,10 @@ fn retryable_writer_interruption(error: &TransferError) -> bool {
     let mut recovery_required = false;
     let mut typed_error = None;
     let scan = scan_sources(error, |source| {
-        if source.downcast_ref::<TransferError>().is_some_and(|transfer| {
-            matches!(transfer, TransferError::RecoveryRequired { .. })
-        }) {
+        if source
+            .downcast_ref::<TransferError>()
+            .is_some_and(|transfer| matches!(transfer, TransferError::RecoveryRequired { .. }))
+        {
             recovery_required = true;
         }
         if typed_error.is_none() {
@@ -82,9 +83,7 @@ fn retryable_writer_interruption(error: &TransferError) -> bool {
     }
     match typed_error {
         None => true,
-        Some((kind, effect)) => {
-            kind == FsErrorKind::Interrupted && effect == Some(FsEffectState::Unchanged)
-        }
+        Some((kind, effect)) => kind == FsErrorKind::Interrupted && effect == Some(FsEffectState::Unchanged),
     }
 }
 

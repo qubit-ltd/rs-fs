@@ -18,8 +18,8 @@ use qubit_io::TransferProgress;
 use crate::error::FsEffectState;
 use crate::error::FsError;
 use crate::error::FsErrorKind;
-use crate::error::error_source::SourceScan;
 use crate::error::error_source::scan_sources;
+use crate::error::source_scan::SourceScan;
 
 /// Reports whether an interruption is safe to retry without losing effects.
 ///
@@ -47,9 +47,10 @@ fn retryable(error: &TransferError) -> bool {
     let mut recovery_required = false;
     let mut typed_error = None;
     let scan = scan_sources(error, |source| {
-        if source.downcast_ref::<TransferError>().is_some_and(|transfer| {
-            matches!(transfer, TransferError::RecoveryRequired { .. })
-        }) {
+        if source
+            .downcast_ref::<TransferError>()
+            .is_some_and(|transfer| matches!(transfer, TransferError::RecoveryRequired { .. }))
+        {
             recovery_required = true;
         }
         if typed_error.is_none() {

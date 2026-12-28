@@ -309,9 +309,7 @@ fn recording_filesystem_with_writer_durability(durable: bool) -> (FileSystem, Ar
     (filesystem, writer_options)
 }
 
-fn recording_filesystem_with_source_cycle(
-    target_cycle: bool,
-) -> (RecordingHandles, Arc<StdAtomicUsize>) {
+fn recording_filesystem_with_source_cycle(target_cycle: bool) -> (RecordingHandles, Arc<StdAtomicUsize>) {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let bytes = Arc::new(Mutex::new(Vec::new()));
     let source_calls = Arc::new(StdAtomicUsize::new(0));
@@ -1432,14 +1430,27 @@ fn test_stream_copy_cycle_sources_stop_at_both_stream_boundaries() {
         .expect_err("a cyclic source error cannot prove replay safety");
     assert_eq!(CopyFailureState::Indeterminate, failure.state());
     assert_eq!(FsErrorKind::Interrupted, failure.error().kind());
-    assert_eq!(1, calls.lock().expect("calls lock should succeed").iter().filter(|&&call| call == "read").count());
+    assert_eq!(
+        1,
+        calls
+            .lock()
+            .expect("calls lock should succeed")
+            .iter()
+            .filter(|&&call| call == "read")
+            .count()
+    );
     assert!(bytes.lock().expect("bytes lock should succeed").is_empty());
-    assert!(failure
-        .error()
-        .source()
-        .is_some_and(|source| source.is::<TransferError>()));
+    assert!(
+        failure
+            .error()
+            .source()
+            .is_some_and(|source| source.is::<TransferError>())
+    );
     let inspected = source_calls.load(Ordering::SeqCst);
-    assert!(inspected > 0 && inspected <= 256, "source calls stay within fixture guardrail");
+    assert!(
+        inspected > 0 && inspected <= 256,
+        "source calls stay within fixture guardrail"
+    );
 
     let ((filesystem, calls, bytes), target_calls) = recording_filesystem_with_source_cycle(true);
     let failure = filesystem
@@ -1450,12 +1461,17 @@ fn test_stream_copy_cycle_sources_stop_at_both_stream_boundaries() {
     let calls = calls.lock().expect("calls lock should succeed");
     assert_eq!(1, calls.iter().filter(|&&call| call == "write").count());
     assert!(!calls.contains(&"commit"));
-    assert!(failure
-        .error()
-        .source()
-        .is_some_and(|source| source.is::<TransferError>()));
+    assert!(
+        failure
+            .error()
+            .source()
+            .is_some_and(|source| source.is::<TransferError>())
+    );
     let inspected = target_calls.load(Ordering::SeqCst);
-    assert!(inspected > 0 && inspected <= 256, "source calls stay within fixture guardrail");
+    assert!(
+        inspected > 0 && inspected <= 256,
+        "source calls stay within fixture guardrail"
+    );
 }
 
 #[test]

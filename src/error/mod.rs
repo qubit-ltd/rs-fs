@@ -13,6 +13,7 @@ mod fs_error;
 mod fs_error_kind;
 mod fs_operation;
 mod fs_result;
+pub(crate) mod source_scan;
 
 pub use fs_effect_state::FsEffectState;
 pub use fs_error::FsError;

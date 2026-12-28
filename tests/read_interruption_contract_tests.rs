@@ -113,7 +113,9 @@ enum Step {
     Data(&'static [u8]),
     OrdinaryInterrupted,
     InterruptedProgress(TransferProgress),
-    RecoveryRequired { nested: bool },
+    RecoveryRequired {
+        nested: bool,
+    },
     DataCorruption,
     DataCorruptionAfterPrefix,
     TypedInterrupted(TypedEffect),
@@ -428,7 +430,10 @@ fn test_read_all_stops_on_cyclic_or_budget_exhausted_sources() {
     assert_eq!(1, reads.load_seq_cst(), "the input is not replayed");
     assert!(Error::source(&error).is_some_and(|source| source.is::<TransferError>()));
     let inspected = source_calls.load(Ordering::SeqCst);
-    assert!(inspected > 0 && inspected <= 256, "source calls stay within fixture guardrail");
+    assert!(
+        inspected > 0 && inspected <= 256,
+        "source calls stay within fixture guardrail"
+    );
 }
 
 #[test]
