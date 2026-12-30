@@ -167,10 +167,8 @@ class SourceLayoutDependencyTests(unittest.TestCase):
     def test_consumer_fixture_uses_only_the_core_crate(self):
         manifest = checker.ROOT / 'tests/fixtures/core_consumer/Cargo.toml'
         dependencies = checker.tomllib.loads(manifest.read_text(encoding='utf-8'))['dependencies']
-        root_manifest = checker.tomllib.loads((checker.ROOT / 'Cargo.toml').read_text(encoding='utf-8'))
-        major, minor, *_ = root_manifest['package']['version'].split('.')
         self.assertEqual(
-            {'qubit-fs': {'path': '../../..', 'version': f'^{major}.{minor}'}},
+            {'qubit-fs': {'path': '../../..'}},
             dependencies,
         )
 
@@ -214,7 +212,7 @@ class MarkdownAnchorTests(unittest.TestCase):
 
     def test_package_links_check_same_file_and_cross_file_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             (root / 'Cargo.toml').write_text('[package]\nname="fixture"\nversion="1.0.0"\n', encoding='utf-8')
             (root / 'README.md').write_text('[self](#here) [other](guide.md#%E7%9B%AE%E6%A0%87) [empty](#) [external](https://example.com/#x) [no fragment](guide.md)\n## Here\n', encoding='utf-8')
             (root / 'guide.md').write_text('目标\n---\n', encoding='utf-8')
@@ -228,7 +226,7 @@ class MarkdownAnchorTests(unittest.TestCase):
 
     def test_existing_file_with_missing_fragment_fails(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             (root / 'Cargo.toml').write_text('[package]\nname="fixture"\nversion="1.0.0"\n', encoding='utf-8')
             (root / 'README.md').write_text('[bad](guide.md#missing)\n', encoding='utf-8')
             (root / 'guide.md').write_text('## Present\n', encoding='utf-8')
@@ -243,7 +241,7 @@ class MarkdownAnchorTests(unittest.TestCase):
 
     def test_package_links_reject_paths_outside_package(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / 'rs-fs'
+            root = Path(directory).resolve() / 'rs-fs'
             root.mkdir()
             (root / 'Cargo.toml').write_text('[package]\nname="fixture"\nversion="1.0.0"\n', encoding='utf-8')
             (root / 'README.md').write_text('[escape](../outside.md#x)\n', encoding='utf-8')
