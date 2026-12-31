@@ -14,7 +14,7 @@
 ## 快速开始
 
 2026-11-24 查询 crates.io 公开索引时，`qubit-fs` 最高版本为 0.3，尚无
-0.5 发布版本。当前请在 `rs-fs` 同级创建独立 Cargo 项目（例如 `report-app`），
+^0.6 发布版本。当前请在 `rs-fs` 同级创建独立 Cargo 项目（例如 `report-app`），
 将下方标记的依赖配置放入其 `Cargo.toml`，并把[直接调用兼容示例](#直接调用兼容示例)
 中的完整程序复制到 `report-app/src/main.rs`。运行 `cargo run --manifest-path ../report-app/Cargo.toml`，
 预期输出 `report ready`。核心库和本机 adapter 的源码路径指向两个同级 checkout；自动化 consumer fixture 只测试核心 crate。
@@ -22,7 +22,7 @@
 <!-- dependencies: quick-start -->
 ```toml
 [dependencies]
-qubit-fs = { version = "0.5", path = "../rs-fs" }
+qubit-fs = { version = "^0.6", path = "../rs-fs" }
 qubit-fs-local = { path = "../rs-fs-local" }
 tempfile = "3"
 ```
@@ -30,7 +30,7 @@ tempfile = "3"
 <!-- dependencies: quick-start-async -->
 ```toml
 [dependencies]
-qubit-fs = { version = "0.5", path = "../rs-fs", features = ["async"] }
+qubit-fs = { version = "^0.6", path = "../rs-fs", features = ["async"] }
 ```
 
 <!-- release-status: quick-start -->
@@ -41,7 +41,7 @@ checked = "2026-11-24"
 ```
 
 默认特性集合为空：提供同步 API，且不会启动线程。可选的 `async` feature
-提供异步 API，但不选择或启动执行器。0.5 引入 owned provider 操作和显式执行绑定；请阅读
+提供异步 API，但不选择或启动执行器。^0.6 引入 owned provider 操作和显式执行绑定；请阅读
 [托管操作迁移说明](doc/user_guide.zh_CN.md#托管操作与-03-迁移)及
 [provider 指南](doc/provider_guide.zh_CN.md#托管-spi-迁移)。
 
@@ -49,7 +49,7 @@ checked = "2026-11-24"
 
 报告任务通过 `FileSystem` 完成读写，由初始化代码选择存储位置。下面的完整示例创建独立的
 本地临时目录，写入报告，再以 1 KiB 上限读取，输出 `report ready`。退出时清理临时目录。此直接调用示例展示
-非托管兼容 API。文中引用的 `qubit-fs-local` 版本未被声明为实现了 0.5 SPI；集成使用时应选择为 0.5 构建的 provider。
+非托管兼容 API。文中引用的 `qubit-fs-local` 版本未被声明为实现了 ^0.6 SPI；集成使用时应选择为 ^0.6 构建的 provider。
 
 快速开始程序以 `qubit-fs-local` 展示集成方式，源码维护在
 `tests/fixtures/documentation_examples/src`。文档检查器会将双语片段与这些已入库源文件作文本比对；
